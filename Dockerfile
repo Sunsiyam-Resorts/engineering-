@@ -1,7 +1,11 @@
 # syntax=docker/dockerfile:1
-FROM node:24-bookworm-slim AS build
+# The full Node image includes OpenSSL and CA certificates. Reuse this base so
+# application builds need no separate Debian APT download (often blocked on :80).
+FROM node:24-bookworm AS base
+RUN openssl version && test -s /etc/ssl/certs/ca-certificates.crt
+
+FROM base AS build
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 COPY backend/package.json backend/package.json
 COPY frontend/package.json frontend/package.json
@@ -14,10 +18,9 @@ COPY frontend frontend
 # Prisma requires a syntactically valid URL during generation; no connection is made.
 RUN DATABASE_URL=postgresql://build:build@localhost/build npm run build
 
-FROM node:24-bookworm-slim AS api
+FROM base AS api
 WORKDIR /app
 ENV NODE_ENV=production
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 # Retain pinned Prisma/tsx tooling for controlled migrations and operator recovery.
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/package.json /app/package-lock.json ./

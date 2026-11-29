@@ -196,3 +196,14 @@ dc ps
 ```
 
 Update your external proxy upstream to `http://ORIGIN_IP:8080`. Retain its public SSL certificate, proxy source restriction and forwarding headers. For this transport-only update, leave the database, card key and API settings intact. Do not restore the database again or remove its volume. This change has not been started on a live host by the preparation workflow.
+
+## Build cannot reach Debian HTTP repositories
+
+If an older checkout fails in `apt-get update` with connection errors to `deb.debian.org:80`, pull the latest `main` and rebuild. The Dockerfile now uses the full `node:24-bookworm` image with OpenSSL and CA certificates already installed, checks both at build time, and shares that base between build and runtime. Application Docker builds no longer run APT. This increases image size relative to the slim variant. Registry access and HTTPS access to npm, Prisma and native dependency download endpoints are still required.
+
+```sh
+git pull --ff-only
+dc build --pull
+```
+
+Keep the existing private environment and database volume. A failed image build does not require regenerating keys or resetting PostgreSQL. The changed base image still needs an image vulnerability scan and successful target-host build.
