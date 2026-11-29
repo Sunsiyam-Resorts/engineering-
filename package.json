@@ -1,0 +1,26 @@
+{
+  "name": "nfc-auth",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "test": "npm test -w backend",
+    "dev:backend": "npm run dev -w backend",
+    "dev:frontend": "npm run dev -w frontend",
+    "db:generate": "npm run db:generate -w backend",
+    "db:migrate": "npm run db:migrate -w backend",
+    "db:local:start": "sh scripts/local-db.sh start",
+    "db:local:stop": "sh scripts/local-db.sh stop",
+    "db:local:status": "sh scripts/local-db.sh status",
+    "db:local:backup": "sh scripts/local-db.sh backup"
+  },
+  "overrides": {
+    "effect": "3.22.5"
+  }
+}

@@ -1,0 +1,480 @@
+generator client {
+  provider = "prisma-client"
+  output = "../src/generated/prisma"
+}
+datasource db {
+  provider = "postgresql"
+}
+enum Role {
+  TECHNICIAN
+  SUPERVISOR
+  MANAGER
+  ADMIN
+}
+model User {
+  id String @id @default(uuid()) @db.Uuid
+  username String @unique
+  fullName String @default("")
+  staffNumber String? @unique
+  jobTitle String @default("")
+  department String @default("Engineering")
+  email String @default("")
+  updatedAt DateTime @default(now()) @updatedAt
+  sessionsRevokedAt DateTime?
+  webauthnHandle String @unique
+  role Role @default(TECHNICIAN)
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  toolHoldings ToolIssue[] @relation("ToolHolder")
+  toolsIssued ToolIssue[] @relation("ToolIssuer")
+  toolsReceived ToolIssue[] @relation("ToolReceiver")
+  assignedWorkOrders WorkOrder[] @relation("AssignedWork")
+  createdWorkOrders WorkOrder[] @relation("CreatedWork")
+  managedWorkOrders WorkOrder[] @relation("ManagedWork")
+  blockedWorkOrders WorkOrder[] @relation("BlockerOwner")
+  managedPlans MaintenancePlan[] @relation("ManagedPlan")
+  notifications Notification[] @relation("Recipient")
+  notificationsSent Notification[] @relation("Notifier")
+  whatsappContact WhatsAppContact?
+  telegramContact TelegramContact?
+  telegramLink TelegramLink?
+  workComments WorkOrderComment[]
+  reviews WorkReview[]
+  assetConditionChanges AssetConditionChange[]
+  photos WorkPhoto[]
+  checkedItems WorkOrderItem[]
+  credentials Credential[]
+  sessions Session[]
+}
+model Credential {
+  id String @id
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id])
+  label String
+  kind String @default("WEBAUTHN")
+  cardNumberDigest String? @unique
+  publicKey Bytes
+  counter BigInt
+  transports String[]
+  deviceType String
+  backedUp Boolean
+  createdAt DateTime @default(now())
+  lastUsedAt DateTime?
+  revokedAt DateTime?
+  sessions Session[]
+  @@index([userId])
+}
+model Session {
+  tokenHash String @id
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id])
+  credentialId String?
+  credential Credential? @relation(fields: [credentialId], references: [id])
+  bootstrap Boolean @default(false)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  @@index([userId])
+  @@index([credentialId])
+  @@index([expiresAt])
+}
+model AuditLog {
+  id String @id @default(uuid()) @db.Uuid
+  event String
+  entityType String?
+  entityId String?
+  actorId String?
+  targetUserId String?
+  credentialId String?
+  ip String
+  reason String?
+  createdAt DateTime @default(now())
+  @@index([createdAt])
+  @@index([actorId])
+  @@index([entityType, entityId])
+}
+
+enum WorkStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING
+  COMPLETED
+  CANCELLED
+}
+enum WorkPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+enum AssetCondition {
+  UNKNOWN
+  IN_SERVICE
+  RESTRICTED
+  OUT_OF_SERVICE
+}
+model AssetConditionChange {
+  id String @id @default(uuid()) @db.Uuid
+  assetId String @db.Uuid
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  actorId String @db.Uuid
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  from AssetCondition
+  to AssetCondition
+  reason String
+  createdAt DateTime @default(now())
+  @@index([assetId, createdAt])
+}
+model Asset {
+  id String @id @default(uuid()) @db.Uuid
+  assetTag String @unique
+  name String
+  location String @default("")
+  department String @default("")
+  manufacturer String @default("")
+  model String @default("")
+  serialNumber String @default("")
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  condition AssetCondition @default(UNKNOWN)
+  conditionChanges AssetConditionChange[]
+  plans MaintenancePlan[]
+  workOrders WorkOrder[]
+}
+enum InspectionResult {
+  OK
+  DEFECT
+  NA
+}
+enum ReviewStage {
+  TECHNICIAN
+  SUPERVISOR
+  MANAGEMENT
+}
+enum ReviewDecision {
+  APPROVED
+  RETURNED
+}
+model WorkReview {
+  id String @id @default(uuid()) @db.Uuid
+  workOrderId String @db.Uuid
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  round Int @default(1)
+  decision ReviewDecision @default(APPROVED)
+  snapshot Json?
+  stage ReviewStage
+  actorId String @db.Uuid
+  actor User @relation(fields: [actorId], references: [id])
+  note String
+  createdAt DateTime @default(now())
+  @@unique([workOrderId, round, stage])
+  @@unique([workOrderId, round, actorId], map: "WorkReview_independent_actors")
+}
+model MaintenancePlan {
+  id String @id @default(uuid()) @db.Uuid
+  title String
+  asset String
+  assetId String? @db.Uuid
+  assetRecord Asset? @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  description String @default("")
+  managerId String? @db.Uuid
+  manager User? @relation("ManagedPlan", fields: [managerId], references: [id], onDelete: Restrict)
+  intervalDays Int
+  nextDueAt DateTime @db.Date
+  lastCompletedAt DateTime?
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  items MaintenanceItem[]
+  workOrders WorkOrder[]
+  @@index([active, nextDueAt])
+}
+model MaintenanceItem {
+  id String @id @default(uuid()) @db.Uuid
+  planId String @db.Uuid
+  plan MaintenancePlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  position Int
+  label String
+  required Boolean @default(true)
+  section String @default("")
+  readingUnit String @default("")
+  @@unique([planId, position])
+}
+enum BlockedReason {
+  PARTS
+  ACCESS
+  SPECIALIST
+  SHUTDOWN
+  OTHER
+}
+model WorkOrder {
+  id String @id @default(uuid()) @db.Uuid
+  number Int @unique @default(autoincrement())
+  title String
+  asset String
+  assetId String? @db.Uuid
+  assetRecord Asset? @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  description String @default("")
+  priority WorkPriority @default(NORMAL)
+  status WorkStatus @default(OPEN)
+  dueAt DateTime? @db.Date
+  sourceFinding String @default("")
+  sourceItemId String? @db.Uuid
+  sourceItem WorkOrderItem? @relation("DefectFollowUps", fields: [sourceItemId], references: [id], onDelete: Restrict)
+  managerId String? @db.Uuid
+  manager User? @relation("ManagedWork", fields: [managerId], references: [id], onDelete: Restrict)
+  notifications Notification[]
+  assignedToId String? @db.Uuid
+  assignedTo User? @relation("AssignedWork", fields: [assignedToId], references: [id])
+  createdById String @db.Uuid
+  createdBy User @relation("CreatedWork", fields: [createdById], references: [id])
+  planId String? @db.Uuid
+  plan MaintenancePlan? @relation(fields: [planId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  startedAt DateTime?
+  completedAt DateTime?
+  closedAt DateTime?
+  submittedById String? @db.Uuid
+  supervisedById String? @db.Uuid
+  reviewRound Int @default(1)
+  waitingReason String @default("")
+  blockedReason BlockedReason?
+  blockedOwnerId String? @db.Uuid
+  blockedOwner User? @relation("BlockerOwner", fields: [blockedOwnerId], references: [id], onDelete: Restrict)
+  blockedFollowUpAt DateTime? @db.Date
+  scheduleAdvancedAt DateTime?
+  cancelledAt DateTime?
+  toolIssues ToolIssue[]
+  photos WorkPhoto[]
+  items WorkOrderItem[]
+  approvalRequired Boolean @default(false)
+  reviews WorkReview[]
+  comments WorkOrderComment[]
+  @@index([status, dueAt])
+  @@index([status, blockedFollowUpAt])
+  @@index([blockedOwnerId])
+  @@index([assignedToId, status])
+  @@index([sourceItemId])
+  @@index([managerId])
+  @@index([planId])
+}
+model WorkOrderItem {
+  id String @id @default(uuid()) @db.Uuid
+  workOrderId String @db.Uuid
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  position Int
+  label String
+  required Boolean @default(true)
+  section String @default("")
+  readingUnit String @default("")
+  photos WorkPhoto[]
+  followUps WorkOrder[] @relation("DefectFollowUps")
+  result InspectionResult?
+  reading Float?
+  actions String[] @default([])
+  checked Boolean @default(false)
+  note String @default("")
+  checkedById String? @db.Uuid
+  checkedBy User? @relation(fields: [checkedById], references: [id])
+  checkedAt DateTime?
+  @@unique([workOrderId, position])
+}
+model WorkOrderComment {
+  id String @id @default(uuid()) @db.Uuid
+  workOrderId String @db.Uuid
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  authorId String @db.Uuid
+  author User @relation(fields: [authorId], references: [id])
+  body String
+  createdAt DateTime @default(now())
+  @@index([workOrderId, createdAt])
+}
+
+enum ToolServiceStatus {
+  ACTIVE
+  MAINTENANCE
+  RETIRED
+}
+enum ToolReturnCondition {
+  GOOD
+  DAMAGED
+}
+model Tool {
+  id String @id @default(uuid()) @db.Uuid
+  assetTag String @unique
+  name String
+  category String @default("")
+  serialNumber String @default("")
+  description String @default("")
+  serviceStatus ToolServiceStatus @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  issues ToolIssue[]
+  @@index([serviceStatus])
+}
+model ToolIssue {
+  workOrderId String? @db.Uuid
+  workOrder WorkOrder? @relation(fields:[workOrderId],references:[id],onDelete:Restrict)
+  id String @id @default(uuid()) @db.Uuid
+  toolId String @db.Uuid
+  tool Tool @relation(fields: [toolId], references: [id], onDelete: Restrict)
+  staffId String @db.Uuid
+  staff User @relation("ToolHolder", fields: [staffId], references: [id], onDelete: Restrict)
+  issuedById String @db.Uuid
+  issuedBy User @relation("ToolIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+  issuedAt DateTime @default(now())
+  expectedReturnAt DateTime? @db.Date
+  issueNote String @default("")
+  returnedAt DateTime?
+  receivedById String? @db.Uuid
+  receivedBy User? @relation("ToolReceiver", fields: [receivedById], references: [id], onDelete: Restrict)
+  returnCondition ToolReturnCondition?
+  returnNote String @default("")
+  @@index([workOrderId])
+  @@index([toolId, issuedAt])
+  @@index([staffId, returnedAt])
+  @@index([returnedAt, expectedReturnAt])
+}
+
+model Notification {
+  id String @id @default(uuid()) @db.Uuid
+  recipientId String @db.Uuid
+  recipient User @relation("Recipient", fields: [recipientId], references: [id], onDelete: Restrict)
+  actorId String @db.Uuid
+  actor User @relation("Notifier", fields: [actorId], references: [id], onDelete: Restrict)
+  workOrderId String @db.Uuid
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  whatsapp WhatsAppDelivery?
+  telegram TelegramDelivery?
+  kind String
+  message String
+  createdAt DateTime @default(now())
+  readAt DateTime?
+  @@index([recipientId, readAt, createdAt])
+  @@index([workOrderId])
+}
+
+model WhatsAppContact {
+  userId String @id @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  number String @unique
+  optedIn Boolean @default(false)
+  optedInAt DateTime?
+  updatedAt DateTime @updatedAt
+}
+enum WhatsAppDeliveryStatus {
+  QUEUED
+  PROCESSING
+  ACCEPTED
+  FAILED
+  SKIPPED
+}
+model WhatsAppDelivery {
+  id String @id @default(uuid()) @db.Uuid
+  notificationId String @unique @db.Uuid
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  destination String
+  status WhatsAppDeliveryStatus @default(QUEUED)
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  leaseUntil DateTime?
+  leaseToken String?
+  providerMessageId String?
+  lastErrorCode String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, nextAttemptAt])
+}
+
+model WorkPhoto {
+  id String @id @default(uuid()) @db.Uuid
+  workOrderId String @db.Uuid
+  workOrder WorkOrder @relation(fields:[workOrderId],references:[id],onDelete:Restrict)
+  itemId String? @db.Uuid
+  item WorkOrderItem? @relation(fields:[itemId],references:[id],onDelete:Restrict)
+  authorId String @db.Uuid
+  author User @relation(fields:[authorId],references:[id],onDelete:Restrict)
+  caption String
+  content Bytes
+  createdAt DateTime @default(now())
+  removedAt DateTime?
+  locked Boolean @default(false)
+  @@index([workOrderId, createdAt])
+}
+
+
+model TelegramContact {
+ userId String @id @db.Uuid
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+ botId String
+ chatId String
+ username String?
+ optedIn Boolean @default(true)
+ connectedAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([botId,chatId])
+}
+model TelegramLink {
+ userId String @id @db.Uuid
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+ id String @unique @default(uuid()) @db.Uuid
+ tokenHash String @unique
+ sessionHash String
+ botUsername String
+ expiresAt DateTime
+ chatId String?
+ botId String?
+ username String?
+ @@index([expiresAt])
+}
+enum TelegramDeliveryStatus {
+ QUEUED
+ PROCESSING
+ ACCEPTED
+ FAILED
+ SKIPPED
+}
+model TelegramDelivery {
+ id String @id @default(uuid()) @db.Uuid
+ notificationId String @unique @db.Uuid
+ notification Notification @relation(fields:[notificationId],references:[id],onDelete:Cascade)
+ botId String
+ destination String
+ status TelegramDeliveryStatus @default(QUEUED)
+ attempts Int @default(0)
+ nextAttemptAt DateTime @default(now())
+ leaseUntil DateTime?
+ leaseToken String?
+ providerMessageId String?
+ lastErrorCode String?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([status,nextAttemptAt])
+}
+model TelegramCursor {
+ botId String @id
+ nextUpdateId BigInt @default(0)
+ leaseUntil DateTime?
+ leaseToken String?
+}
+
+model MessagingIntegration {
+ id String @id
+ enabled Boolean @default(false)
+ encryptedToken String
+ botId String
+ botUsername String
+ revision Int @default(1)
+ verifiedAt DateTime
+ updatedById String @db.Uuid
+ updatedAt DateTime @updatedAt
+}
+model MessagingWorker {
+ id String @id
+ revision String
+ state String
+ errorCode String?
+ heartbeatAt DateTime @default(now())
+ @@index([heartbeatAt])
+}

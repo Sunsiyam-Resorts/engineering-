@@ -1,0 +1,2 @@
+ALTER TABLE "MaintenanceItem" ADD COLUMN "section" TEXT NOT NULL DEFAULT '';
+ALTER TABLE "WorkOrderItem" ADD COLUMN "section" TEXT NOT NULL DEFAULT '';

@@ -1,0 +1,9 @@
+ALTER TABLE "User"
+ ADD COLUMN "fullName" TEXT NOT NULL DEFAULT '',
+ ADD COLUMN "staffNumber" TEXT,
+ ADD COLUMN "jobTitle" TEXT NOT NULL DEFAULT '',
+ ADD COLUMN "department" TEXT NOT NULL DEFAULT 'Engineering',
+ ADD COLUMN "email" TEXT NOT NULL DEFAULT '',
+ ADD COLUMN "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ ADD COLUMN "sessionsRevokedAt" TIMESTAMP(3);
+CREATE UNIQUE INDEX "User_staffNumber_key" ON "User"("staffNumber");

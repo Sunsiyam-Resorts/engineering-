@@ -1,0 +1,42 @@
+{
+  "name": "@nfc-auth/backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "prisma generate && tsc",
+    "start": "node dist/server.js",
+    "test": "tsc -p tsconfig.test.json && vitest run",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "operator": "tsx src/scripts/operator.ts",
+    "notifications:worker": "tsx src/scripts/notification-worker.ts",
+    "notifications:start": "node dist/scripts/notification-worker.js"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@simplewebauthn/server": "14.1.0",
+    "cookie-parser": "1.4.7",
+    "dotenv": "17.2.3",
+    "express": "5.3.0",
+    "helmet": "8.1.0",
+    "pg": "8.16.3",
+    "redis": "6.4.0",
+    "sharp": "0.35.5",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@levischuck/tiny-cbor": "0.2.11",
+    "@types/cookie-parser": "1.4.10",
+    "@types/express": "5.0.5",
+    "@types/node": "24.10.1",
+    "@types/pg": "8.15.6",
+    "@types/supertest": "6.0.3",
+    "prisma": "7.10.1",
+    "supertest": "7.1.4",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vitest": "5.1.1"
+  }
+}

@@ -1,0 +1,144 @@
+name: nfc-auth-production
+x-backend: &backend
+  image: nfc-auth-api:${RELEASE_TAG:-local}
+  build:
+    context: .
+    target: api
+  environment:
+    NODE_ENV: production
+    APP_ORIGIN: ${APP_ORIGIN:?Set the public HTTPS origin}
+    RP_ID: ${RP_ID:?Set the public hostname}
+    RP_NAME: ${RP_NAME:-Engineering Workspace}
+    DATABASE_URL: ${DATABASE_URL:?Set the private PostgreSQL URL}
+    REDIS_URL: redis://redis:6379/0
+    CARD_NUMBER_KEY: ${CARD_NUMBER_KEY:?Retain the original card HMAC key}
+    INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:?Retain the original integration key}
+    OPERATIONS_TIME_ZONE: ${OPERATIONS_TIME_ZONE:-Indian/Maldives}
+    SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-28800}
+    CHALLENGE_TTL_SECONDS: ${CHALLENGE_TTL_SECONDS:-120}
+    TELEGRAM_ENABLED: "false"
+    WHATSAPP_ENABLED: ${WHATSAPP_ENABLED:-false}
+    WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-twilio}
+    WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+    WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+    WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-}
+    WHATSAPP_TEMPLATE_NAME: ${WHATSAPP_TEMPLATE_NAME:-}
+    WHATSAPP_TEMPLATE_LANGUAGE: ${WHATSAPP_TEMPLATE_LANGUAGE:-en_US}
+    TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+    TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+    TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-}
+    TWILIO_CONTENT_SID: ${TWILIO_CONTENT_SID:-}
+    PORT: "3000"
+    ENABLE_CARD_NUMBER_LOGIN: "true"
+    ENABLE_CARD_NUMBER_TEST_MODE: "false"
+    # Web container is the sole API peer; it replaces all forwarded headers.
+    TRUST_PROXY_HOPS: "1"
+    RUN_NOTIFICATION_WORKER: "false"
+  networks: [data, edge, outbound]
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 40s
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: nfc_auth
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a private PostgreSQL administrator password}
+      APP_DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD:?Set a separate application database password}
+    volumes:
+      - "postgres_data:/var/lib/postgresql"
+      - "./deploy/docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro"
+    networks: [data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U nfc -d nfc_auth"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 256mb, --maxmemory-policy, noeviction]
+    networks: [data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  migrate:
+    <<: *backend
+    command: [npm, run, "db:migrate"]
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+  api:
+    <<: *backend
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health/ready',{headers:{'X-Forwarded-Proto':'https'}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+  worker:
+    <<: *backend
+    profiles: [notifications]
+    command: [node, dist/scripts/notification-worker.js]
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}
+  web:
+    image: nfc-auth-web:${RELEASE_TAG:-local}
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    environment:
+      TRUSTED_PROXY_CIDR: ${TRUSTED_PROXY_CIDR:?Set the exact external reverse proxy IP CIDR}
+      NGINX_ENVSUBST_FILTER: ^TRUSTED_PROXY_CIDR$
+    ports:
+      - "${BIND_IP:-0.0.0.0}:${PUBLIC_PORT:-8080}:8443"
+    networks: [edge, outbound]
+    secrets: [origin_tls_cert, origin_tls_key]
+    depends_on:
+      api: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777", "/etc/nginx/conf.d:size=1m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: [CMD, wget, --no-check-certificate, -q, -O, /dev/null, "https://127.0.0.1:8443/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+networks:
+  data: {internal: true}
+  edge: {internal: true}
+  outbound: {}
+secrets:
+  origin_tls_cert:
+    file: ${ORIGIN_TLS_CERT_FILE:?Set the origin TLS certificate file}
+  origin_tls_key:
+    file: ${ORIGIN_TLS_KEY_FILE:?Set the origin TLS private key file}
+volumes:
+  postgres_data:

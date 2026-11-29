@@ -1,0 +1,31 @@
+# On your EXTERNAL reverse proxy. Replace hostname, public origin IP, and cert paths.
+server {
+    listen 80;
+    server_name engineering.example.com;
+    return 301 https://engineering.example.com$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name engineering.example.com;
+    ssl_certificate /etc/letsencrypt/live/engineering.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/engineering.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    client_max_body_size 5m;
+    access_log off;
+    location / {
+        proxy_pass https://203.0.113.20:8080;
+        proxy_ssl_server_name on;
+        proxy_ssl_name engineering.example.com;
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        # With a private CA, point the previous directive to that CA bundle.
+        proxy_set_header Host engineering.example.com;
+        proxy_set_header X-Forwarded-Host engineering.example.com;
+        proxy_set_header X-Forwarded-Proto https;
+        # Overwrite, never append arbitrary client-supplied forwarding headers.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+    }
+}
