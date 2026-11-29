@@ -14,12 +14,7 @@ server {
     client_max_body_size 5m;
     access_log off;
     location / {
-        proxy_pass https://203.0.113.20:8080;
-        proxy_ssl_server_name on;
-        proxy_ssl_name engineering.example.com;
-        proxy_ssl_verify on;
-        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
-        # With a private CA, point the previous directive to that CA bundle.
+        proxy_pass http://203.0.113.20:8080;
         proxy_set_header Host engineering.example.com;
         proxy_set_header X-Forwarded-Host engineering.example.com;
         proxy_set_header X-Forwarded-Proto https;

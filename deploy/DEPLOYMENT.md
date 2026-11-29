@@ -1,6 +1,6 @@
 # Docker deployment behind an external reverse proxy
 
-This runbook deploys the engineering workspace with the existing number-output cards and reader. It uses PostgreSQL 18, Redis 8, a Node API, an optional notification worker and an Nginx origin server. The origin publishes **HTTPS on the host IP and port 8080**. Your external reverse proxy terminates public HTTPS and makes a second verified HTTPS connection to this origin. PostgreSQL, Redis and the API have no published host ports.
+This runbook deploys the engineering workspace with the existing number-output cards and reader. It uses PostgreSQL 18, Redis 8, a Node API, an optional notification worker and an Nginx origin server. The origin publishes **HTTP on the host IP and port 8080**. Your external reverse proxy terminates public HTTPS and forwards requests to the origin over HTTP. No TLS certificate is required on the Docker server. PostgreSQL, Redis and the API have no published host ports.
 
 The deployment files are prepared. No public server, DNS record, certificate or firewall was changed here. Container startup and proxy acceptance still need verification on the target Linux host; see [pre-production results](PREPRODUCTION.md).
 
@@ -11,13 +11,13 @@ The deployment files are prepared. No public server, DNS record, certificate or 
 | `../Dockerfile` | API and static web image targets; Node 24; API runs as the node user |
 | `../compose.production.yaml` | Separate production stack and persistent PostgreSQL volume |
 | `production.env.example` | Private deployment settings template |
-| `docker/nginx.conf.template` | Origin TLS, proxy source restrictions and normalized forwarding headers |
+| `docker/nginx.conf.template` | HTTP origin, proxy source restrictions and normalized forwarding headers |
 | `docker/postgres-init.sh` | Creates a non-superuser application database owner on a new volume |
 | `external-proxy.nginx.conf.example` | Example configuration for your external proxy |
 | `../scripts/production-config.py` | Prepares private settings while preserving existing keys |
 | `../scripts/production-db-backup.sh` | Makes and checks a PostgreSQL logical backup |
 
-Traffic follows `browser → external HTTPS proxy → HOST_IP:8080 over HTTPS → web:8443 → api:3000 → private PostgreSQL and Redis`. Notification traffic is outbound from the API/optional worker. The production Compose file must be used explicitly; `compose.yaml` remains the local development setup. Do not merge the development Compose file into the production invocation.
+Traffic follows `browser → external HTTPS proxy → HOST_IP:8080 over HTTP → web:8080 → api:3000 → private PostgreSQL and Redis`. Notification traffic is outbound from the API/optional worker. The production Compose file must be used explicitly; `compose.yaml` remains the local development setup. Do not merge the development Compose file into the production invocation.
 
 ## Host and network preparation
 
@@ -47,26 +47,18 @@ This writes `deploy/production.env` with mode 600, retains the original keys, ge
 
 Keep the generated database passwords stable for the volume's lifetime. Official PostgreSQL initialization scripts run only on an empty data directory; changing an environment value later does not rotate an existing database role's password.
 
-## Origin TLS certificate
+## External SSL termination
 
-Install a certificate and private key for the public hostname on the origin, even if the external proxy has its own public certificate. Use a certificate trusted by the external proxy, or configure that proxy with your private CA. It must verify the upstream certificate and hostname. Do not disable certificate verification for the public network connection.
+Install the public HTTPS certificate on your external reverse proxy. The Docker origin uses HTTP on port 8080 and does not load certificates. Keep `APP_ORIGIN=https://your-public-domain` and `NODE_ENV=production`; public browser traffic still uses HTTPS and secure cookies. The external proxy must overwrite `X-Forwarded-Proto` with `https` and `X-Forwarded-For` with the actual client IP.
 
-The default paths are `deploy/tls/origin.crt` and `deploy/tls/origin.key`. Compose mounts the files as runtime secrets. On the Linux Docker host, Nginx runs as UID 101 and must be able to read the private key. For example, after copying the actual certificate and key to those paths:
+The proxy-to-origin connection is unencrypted. Restrict origin access to the actual proxy IP using the firewall and `TRUSTED_PROXY_CIDR`. A source allowlist does not encrypt traffic; a private network or VPN can protect that hop when needed. The origin rejects application traffic from untrusted source IPs or without `X-Forwarded-Proto: https`.
 
 ```sh
-sudo chown 101:101 deploy/tls/origin.key
-sudo chmod 400 deploy/tls/origin.key
-chmod 644 deploy/tls/origin.crt
 chmod 600 deploy/production.env
-```
-
-Protect the enclosing host directory and backups. The UID requirement applies to the bound file: local Compose file secrets do not necessarily remap ownership. Verify certificate expiry and that the certificate matches the key using your certificate tooling. Renewal requires replacing the files and recreating the web service so mounted files and Nginx pick up the replacement.
-
-```sh
 python3 scripts/production-config.py check
 ```
 
-The checker verifies the HTTPS origin, proxy CIDR, private database URL, key formats, TLS file presence, private key permissions and preservation of the existing card key when the original configuration is present. It does not contact a host or print secrets.
+The checker verifies the public HTTPS origin, proxy CIDR, private database URL, key formats, environment permissions and preservation of the original card key when source configuration is available. It does not require origin TLS files, contact a host or print secrets. Legacy `ORIGIN_TLS_CERT_FILE` and `ORIGIN_TLS_KEY_FILE` settings may be removed from existing environment files; Compose no longer uses them.
 
 ## Build and validate on the Docker host
 
@@ -131,7 +123,7 @@ Migration failures prevent API startup; PostgreSQL/Redis health must pass first.
 Configure your external proxy using `deploy/external-proxy.nginx.conf.example`, replacing its domain, origin IP and certificate paths. It must:
 
 1. Redirect public HTTP to HTTPS and send HSTS on the public HTTPS response.
-2. Proxy all paths, including `/api/`, to `https://ORIGIN_IP:8080` with upstream certificate and hostname verification enabled.
+2. Proxy all paths, including `/api/`, to `http://ORIGIN_IP:8080`. SSL is handled on the external proxy.
 3. Overwrite `Host`, `X-Forwarded-Proto: https` and `X-Forwarded-For` with the real client address. Never append untrusted incoming forwarding headers.
 4. Allow request bodies up to 5 MB for photo evidence. Avoid logging request bodies, cookies, bot API URLs or query strings that may contain captions.
 
@@ -141,15 +133,15 @@ The origin normalizes forwarding headers again, so Express trusts exactly **one*
 
 Before changing public DNS or forwarding real staff traffic:
 
-- From the proxy host, verify the origin certificate and fetch the application through the expected SNI hostname. Through the public hostname, `/api/health/ready` must return 200 and `ready: true`.
+- From the proxy host, fetch `http://ORIGIN_IP:8080` with the public Host header and `X-Forwarded-Proto: https`. Through the public hostname, `/api/health/ready` must return 200 and `ready: true`.
 - From an unrelated internet source, application requests to the origin IP/port must be blocked by the firewall or return 403, even with forged `X-Forwarded-Proto` and `X-Forwarded-For`. `/healthz` may return `ok` by design.
-- Confirm ports 3000, 5432 and 6379 are unreachable externally. Confirm HTTP sent to the TLS origin port is rejected.
+- Confirm ports 3000, 5432 and 6379 are unreachable externally. Confirm application requests missing `X-Forwarded-Proto: https` are rejected.
 - Sign in with an existing administrator card and an existing staff card using the physical reader. Confirm leading zeroes survive and staff retain the correct roles. No re-enrollment should be required when both records and key are preserved.
 - Confirm `__Host-nfc_session` is Secure, HttpOnly, SameSite Strict and host-only. Try cross-origin mutations, unauthorized enrollment, role-restricted actions and a revoked/unknown card. Verify the 30-per-minute auth rate limit on a dedicated test source IP.
 - Test logout, revocation and fresh login with a dedicated spare card; do not revoke the sole administrator card. Test work-order changes and a photo upload on disposable records.
 - Rehearse a database restore to another disposable volume, restart containers to verify persistence, and verify the database and Redis failure/readiness behavior.
 
-Static card numbers remain copyable and replayable. TLS, hashing and rate limits do not change that accepted access model. Revoke lost or copied cards immediately.
+Static card numbers remain copyable and replayable. Public HTTPS, hashing and rate limits do not change that accepted access model. Revoke lost or copied cards immediately.
 
 ## Notifications
 
@@ -188,3 +180,19 @@ If a release fails before new writes, stop API/web/worker and restore the previo
 - [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
 - [Official PostgreSQL image and PostgreSQL 18 data location](https://hub.docker.com/_/postgres)
 - [Nginx trusted real client address handling](https://nginx.org/en/docs/http/ngx_http_realip_module.html)
+
+## Updating a deployment that used origin TLS
+
+Pull the current `main` branch rather than checking out the earlier TLS-only commit `6af6c25`. Use a new `RELEASE_TAG` in your private production environment, build the web image, and recreate only the web service:
+
+```sh
+git switch main
+git pull --ff-only
+dc config --quiet
+dc build web
+dc up -d --no-deps --force-recreate web
+dc exec -T web nginx -t
+dc ps
+```
+
+Update your external proxy upstream to `http://ORIGIN_IP:8080`. Retain its public SSL certificate, proxy source restriction and forwarding headers. For this transport-only update, leave the database, card key and API settings intact. Do not restore the database again or remove its volume. This change has not been started on a live host by the preparation workflow.

@@ -2,6 +2,8 @@ import argparse
 import importlib.util
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'production-config.py'
@@ -56,6 +58,13 @@ class ProductionSettingsTests(unittest.TestCase):
             self.assertEqual(prepared['INTEGRATION_ENCRYPTION_KEY'], 'cd' * 32)
             self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
             self.assertEqual(source.read_bytes(), before)
+            # HTTP-origin deployments must pass preflight without certificate files.
+            checked = subprocess.run([sys.executable, str(SCRIPT), 'check',
+                                      '--file', str(destination), '--source', str(source)],
+                                     capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            self.assertNotIn('ab' * 32, checked.stdout + checked.stderr)
+            self.assertNotIn('cd' * 32, checked.stdout + checked.stderr)
             saved = destination.read_bytes()
             with self.assertRaises(FileExistsError):
                 config.prepare(args)

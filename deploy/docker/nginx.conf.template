@@ -7,12 +7,7 @@ geo $realip_remote_addr $trusted_upstream {
     ${TRUSTED_PROXY_CIDR} 1;
 }
 server {
-    listen 8443 ssl;
-    ssl_certificate /run/secrets/origin_tls_cert;
-    ssl_certificate_key /run/secrets/origin_tls_key;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_session_cache shared:TLS:10m;
-    ssl_session_timeout 10m;
+    listen 8080;
     server_name _;
     server_tokens off;
     root /usr/share/nginx/html;

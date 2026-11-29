@@ -6,7 +6,7 @@ root = Pathname.new(__dir__).parent
 config = YAML.load_file(root.join('compose.production.yaml'))
 services = config.fetch('services')
 raise 'Only web may publish a host port' unless services.select { |_, s| s.key?('ports') }.keys == ['web']
-raise 'Public origin must publish TLS port 8443' unless services['web']['ports'] == ['${BIND_IP:-0.0.0.0}:${PUBLIC_PORT:-8080}:8443']
+raise 'Origin must publish HTTP port 8080' unless services['web']['ports'] == ['${BIND_IP:-0.0.0.0}:${PUBLIC_PORT:-8080}:8080']
 raise 'PostgreSQL data directory must persist' unless services['postgres']['volumes'].include?('postgres_data:/var/lib/postgresql')
 raise 'Data network must be internal' unless config.fetch('networks').fetch('data').fetch('internal')
 %w[postgres redis].each do |name|
@@ -21,16 +21,18 @@ end
   raise 'One normalized proxy hop required' unless env.fetch('TRUST_PROXY_HOPS') == '1'
   raise 'Read-only application filesystem required' unless service.fetch('read_only')
 end
-raise 'Origin certificate and key must be runtime secrets' unless services['web']['secrets'] == %w[origin_tls_cert origin_tls_key]
+raise 'Origin must not require TLS secrets' if services['web'].key?('secrets') || config.key?('secrets')
 nginx = root.join('deploy/docker/nginx.conf.template').read
-raise 'Origin TLS missing' unless nginx.include?('listen 8443 ssl;')
+raise 'Origin HTTP listener missing' unless nginx.include?('listen 8080;')
+raise 'Origin must not load TLS certificates' if nginx.include?('ssl_certificate')
+raise 'Public HTTPS forwarding must still be enforced' unless nginx.include?('if ($http_x_forwarded_proto != https) { return 400; }')
 raise 'Proxy source restriction missing' unless nginx.include?('if ($trusted_upstream = 0) { return 403; }')
 raise 'Forwarded IP normalization missing' unless nginx.include?('proxy_set_header X-Forwarded-For $remote_addr;')
 ignore = root.join('.dockerignore').read
 %w[**/.env **/.env.* **/.local deploy/production.env deploy/tls].each do |pattern|
   raise 'Secret-bearing build context exclusion missing' unless ignore.lines.map(&:strip).include?(pattern)
 end
-puts 'Static deployment invariants passed: TLS, proxy restriction, private databases, persistent PostgreSQL, runtime secrets, production reader mode.'
+puts 'Static deployment invariants passed: HTTP origin, HTTPS forwarding, proxy restriction, private databases, persistent PostgreSQL, production reader mode.'
 
 raise 'Application must not receive the PostgreSQL administrator password' if services['api']['environment'].key?('POSTGRES_PASSWORD')
 raise 'PostgreSQL bootstrap must use a distinct administrator' unless services['postgres']['environment']['POSTGRES_USER'] == 'postgres'

@@ -105,14 +105,6 @@ def main():
         else:
             prepared = read_env(args.file)
             validate(prepared)
-            for name in ('ORIGIN_TLS_CERT_FILE', 'ORIGIN_TLS_KEY_FILE'):
-                tls_file = Path(prepared.get(name, ''))
-                if not tls_file.is_absolute():
-                    tls_file = ROOT / tls_file
-                if not tls_file.is_file() or not tls_file.stat().st_size:
-                    raise ValueError('Origin TLS material is missing')
-                if name == 'ORIGIN_TLS_KEY_FILE' and tls_file.stat().st_mode & 0o077:
-                    raise ValueError('Origin TLS key permissions must be private')
             if args.file.stat().st_mode & 0o077:
                 raise ValueError('Environment file must have mode 600')
             if args.source.is_file():

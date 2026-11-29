@@ -30,4 +30,4 @@ CMD ["node", "dist/server.js"]
 FROM nginxinc/nginx-unprivileged:stable-alpine AS web
 COPY --from=build /app/frontend/dist /usr/share/nginx/html
 COPY deploy/docker/nginx.conf.template /etc/nginx/templates/default.conf.template
-EXPOSE 8443
+EXPOSE 8080

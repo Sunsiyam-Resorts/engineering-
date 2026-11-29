@@ -279,7 +279,7 @@ Defaults: 120-second challenges, eight-hour absolute sessions, five-minute setup
 
 ## Production deployment
 
-For the Docker/PostgreSQL deployment with an internet-reachable TLS origin behind an external reverse proxy, use [the deployment runbook](deploy/DEPLOYMENT.md), [production Compose file](compose.production.yaml), and [pre-production results](deploy/PREPRODUCTION.md). This retains existing enrolled cards by preserving their database records and original HMAC key.
+For the Docker/PostgreSQL deployment with an HTTP origin on port 8080 behind an external HTTPS reverse proxy, use [the deployment runbook](deploy/DEPLOYMENT.md), [production Compose file](compose.production.yaml), and [pre-production results](deploy/PREPRODUCTION.md). This retains existing enrolled cards by preserving their database records and original HMAC key.
 
 1. Use a supported Node 24 LTS image/host. Provision PostgreSQL and Redis on private networks with authentication, restrictive ACLs and encrypted connections (`postgresql` TLS connection settings / `rediss://`). Use a PostgreSQL migration owner for migrations and a least-privilege runtime role afterward. Back up PostgreSQL; pending Redis challenges need no backup.
 2. Install with `npm ci`. Inject the backend environment securely: `NODE_ENV=production`, `APP_ORIGIN=https://auth.example.com`, `RP_ID=auth.example.com`, `RP_NAME`, production `DATABASE_URL` / `REDIS_URL`, and the correct `TRUST_PROXY_HOPS`. No secret belongs in `VITE_*` variables.
