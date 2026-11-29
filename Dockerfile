@@ -9,7 +9,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY backend/package.json backend/package.json
 COPY frontend/package.json frontend/package.json
-RUN npm ci
+COPY scripts/check-native-deps.cjs scripts/check-native-deps.cjs
+RUN node scripts/check-native-deps.cjs && npm ci --include=optional
+# Verify native modules on the actual container OS before compiling the app.
+RUN node --input-type=module -e "await import('rolldown'); await import('@tailwindcss/oxide'); await import('lightningcss'); await import('sharp')" \
+    && ./node_modules/.bin/tsx --version
 COPY backend/prisma backend/prisma
 COPY backend/prisma.config.ts backend/prisma.config.ts
 COPY backend/tsconfig.json backend/tsconfig.json

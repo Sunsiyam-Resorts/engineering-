@@ -207,3 +207,9 @@ dc build --pull
 ```
 
 Keep the existing private environment and database volume. A failed image build does not require regenerating keys or resetting PostgreSQL. The changed base image still needs an image vulnerability scan and successful target-host build.
+
+## Build cannot find Rolldown or other native bindings
+
+The original lockfile omitted Linux optional packages for Rolldown, Tailwind Oxide, Lightning CSS and esbuild. The repaired lockfile includes platform packages without changing any existing package versions. Pull the current `main`, then run `dc build --pull` again. Keep the lockfile and your private production settings. Docker explicitly includes optional dependencies, validates Linux x64/arm64 lock entries, and imports native dependencies on the actual container platform before compilation. Changing the lockfile invalidates the dependency-install build layer, so clearing all Docker caches is not required.
+
+Validation included a clean Linux x64 targeted npm install with scripts disabled (package presence verified), native imports on the development host, the production application build and a dependency advisory check. Linux native execution and the complete container build remain subject to the staging server build.
