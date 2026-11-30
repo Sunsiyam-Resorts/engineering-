@@ -18,6 +18,10 @@ import { Empty, LoadState, WorkTable } from "../../components/engineering/UI";
 import { WorkOrderForm } from "../../components/engineering/WorkOrderForm";
 import { Status } from "../../components/Status";
 const activity: Record<string, string> = {
+  utility_meter_registered: "registered a utility meter",
+  utility_meter_updated: "updated a utility meter",
+  utility_reading_recorded: "recorded a generator / water reading",
+  utility_reading_corrected: "corrected a generator / water reading",
   defect_follow_up_created: "created corrective work",
   defect_follow_up_linked: "linked a defect follow-up",
   work_order_notification_sent: "sent a task notification",

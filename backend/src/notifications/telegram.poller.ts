@@ -64,7 +64,7 @@ export async function receiveTelegramUpdate(
     new RegExp(`^/start(?:@${bot.username})? link_([A-Za-z0-9_-]{43})$`, "i"),
   );
   if (!match?.[1]) return;
-  // A single private chat can claim the request; opt-in still requires confirmation in the bound card session.
+  // A single private chat can claim the request; opt-in still requires confirmation in the bound session.
   await tx.telegramLink.updateMany({
     where: {
       tokenHash: hashToken(match[1]),

@@ -1,69 +1,35 @@
 import { readConfig } from "../config.js";
 import { createDatabase } from "../database/client.js";
-import { createRedis } from "../database/redis.js";
-import { opaqueToken } from "../auth/challenges.js";
-import { hashToken } from "../sessions/session.service.js";
-const config = readConfig();
-const db = createDatabase(config.DATABASE_URL);
-const redis = createRedis(config.REDIS_URL);
+import { phoneNumber } from "../auth/phone.js";
+const config = readConfig(), db = createDatabase(config.DATABASE_URL);
 try {
-  const [command, value] = process.argv.slice(2);
+  const [command, value, phone] = process.argv.slice(2);
   if (command === "create-user" || command === "create-admin") {
-    if (!value || !/^[a-zA-Z0-9._@-]{1,80}$/.test(value))
-      throw new Error("Provide a username (1–80 letters, numbers, . _ @ -)");
-    const user = await db.$transaction(async (tx) => {
-      const created = await tx.user.create({
-        data: {
-          username: value,
-          role: command === "create-admin" ? "ADMIN" : "TECHNICIAN",
-          webauthnHandle: opaqueToken(),
-        },
-      });
-      await tx.auditLog.create({
-        data: {
-          event: "operator_user_created",
-          targetUserId: created.id,
-          ip: "local-operator",
-          reason: created.role,
-        },
-      });
+    if (!value || !/^[a-zA-Z0-9._@-]{1,80}$/.test(value)) throw new Error("Provide a valid username");
+    const number = phoneNumber.parse(phone);
+    const user = await db.$transaction(async tx => {
+      const created = await tx.user.create({ data: { username: value, phoneNumber: number,
+        role: command === "create-admin" ? "ADMIN" : "TECHNICIAN" } });
+      await tx.auditLog.create({ data: { event: "operator_user_created", targetUserId: created.id,
+        ip: "local-operator", reason: created.role } });
       return created;
     });
     console.log(`User ID: ${user.id}`);
-  } else if (command === "setup-ticket") {
-    if (!value) throw new Error("Provide the administrator user ID");
-    const user = await db.user.findUnique({ where: { id: value } });
-    if (!user?.active || user.role !== "ADMIN")
-      throw new Error("An active administrator is required");
-    await redis.client.connect();
-    const ticket = opaqueToken();
-    await db.auditLog.create({
-      data: {
-        event: "operator_setup_issued",
-        actorId: user.id,
-        ip: "local-operator",
-      },
+  } else if (command === "set-phone") {
+    if (!value) throw new Error("Provide the staff username");
+    const number = phoneNumber.parse(phone);
+    await db.$transaction(async tx => {
+      const user = await tx.user.update({ where: { username: value }, data: { phoneNumber: number, sessionsRevokedAt: new Date() } });
+      await tx.smsLoginChallenge.deleteMany({ where: { userId: user.id } });
+      await tx.auditLog.create({ data: { event: "operator_phone_changed", targetUserId: user.id, ip: "local-operator" } });
     });
-    await redis.store.put("bootstrap:" + hashToken(ticket), user.id, 300);
-    console.log(
-      `One-use administrator setup link (expires in 5 minutes):\n${config.APP_ORIGIN}/setup#${ticket}\nTreat this URL as a password. Open it only on the trusted enrollment device.`,
-    );
+    console.log("Login phone number saved; existing sessions ended.");
   } else if (command === "cleanup") {
-    const result = await db.session.deleteMany({
-      where: { expiresAt: { lte: new Date() } },
-    });
-    await db.messagingWorker.deleteMany({where:{heartbeatAt:{lt:new Date(Date.now()-86400000)}}});
-    await db.telegramLink.deleteMany({
-      where: { expiresAt: { lte: new Date() } },
-    });
-    console.log(
-      `Deleted ${result.count} expired sessions and cleaned up expired Telegram connection requests`,
-    );
-  } else
-    throw new Error(
-      "Usage: npm run operator -- create-admin <username> | create-user <username> | setup-ticket <admin-id> | cleanup",
-    );
-} finally {
-  if (redis.client.isOpen) await redis.client.quit();
-  await db.$disconnect();
-}
+    const now = new Date();
+    await db.session.deleteMany({ where: { expiresAt: { lte: now } } });
+    await db.smsLoginChallenge.deleteMany({ where: { expiresAt: { lte: now } } });
+    await db.messagingWorker.deleteMany({ where: { heartbeatAt: { lt: new Date(Date.now() - 86400000) } } });
+    await db.telegramLink.deleteMany({ where: { expiresAt: { lte: now } } });
+    console.log("Expired sessions and login codes cleaned up.");
+  } else throw new Error("Usage: npm run operator -- create-admin <username> <phone> | create-user <username> <phone> | set-phone <username> <phone> | cleanup");
+} finally { await db.$disconnect(); }

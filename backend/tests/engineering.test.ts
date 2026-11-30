@@ -1,3 +1,4 @@
+import { OperationsScheduler } from "../src/scheduler/scheduler.service.js";
 import { TelegramWorker } from "../src/notifications/telegram.worker.js";
 import {
   receiveTelegramUpdate,
@@ -49,18 +50,11 @@ const config: Config = {
   NODE_ENV: "test",
   WHATSAPP_ENABLED: false,
   TELEGRAM_ENABLED: false,
-  ENABLE_CARD_NUMBER_LOGIN: false,
-  ENABLE_CARD_NUMBER_TEST_MODE: true,
-  CARD_NUMBER_TEST_KEY: "cd".repeat(32),
   PORT: 3000,
   DATABASE_URL: dbURL,
   REDIS_URL: redisURL,
   APP_ORIGIN: "http://localhost:5173",
-  RP_ID: "localhost",
-  RP_NAME: "Engineering",
   OPERATIONS_TIME_ZONE: "Indian/Maldives",
-  SESSION_TTL_SECONDS: 3600,
-  CHALLENGE_TTL_SECONDS: 120,
   TRUST_PROXY_HOPS: 0,
 };
 const db = createDatabase(dbURL),
@@ -93,14 +87,10 @@ const authPost = (path: string, body: object, c = "") =>
     .set("Origin", config.APP_ORIGIN)
     .set("Cookie", c)
     .send(body);
-function cookie(response: request.Response) {
-  const values = response.headers["set-cookie"] as unknown as string[];
-  const value = values?.find(
-    (value) =>
-      value.startsWith("nfc_session=") && !value.startsWith("nfc_session=;"),
-  );
-  if (!value) throw new Error(JSON.stringify(response.body));
-  return value.split(";")[0]!;
+async function sessionFor(userId: string) {
+  const session = auth.sessions.fresh(userId);
+  await db.session.create({ data: session.data });
+  return "nfc_session=" + session.token;
 }
 const work = (extra: object = {}) => ({
   title: "Inspect generator cooling system",
@@ -159,6 +149,7 @@ beforeEach(async () => {
   config.INTEGRATION_ENCRYPTION_KEY = undefined;
   config.TELEGRAM_ENABLED = false;
   config.TELEGRAM_BOT_USERNAME = undefined;
+  await db.operationsSettings.deleteMany();
   await db.messagingWorker.deleteMany();
   await db.messagingIntegration.deleteMany();
   await db.telegramCursor.deleteMany();
@@ -167,6 +158,8 @@ beforeEach(async () => {
   await db.workOrder.updateMany({ data: { sourceItemId: null } });
   await db.toolIssue.deleteMany();
   await db.tool.deleteMany();
+  await db.toolCategory.deleteMany();
+  await db.toolCategory.create({data:{name:"Power tools",code:"PWT"}});
   await db.workReview.deleteMany();
   await db.workOrderComment.deleteMany();
   await db.workOrderItem.deleteMany();
@@ -174,9 +167,10 @@ beforeEach(async () => {
   await db.maintenanceItem.deleteMany();
   await db.maintenancePlan.deleteMany();
   await db.assetConditionChange.deleteMany();
+  await db.utilityReadingChange.deleteMany();await db.utilityReading.deleteMany();await db.utilityMeter.deleteMany();
   await db.asset.deleteMany();
   await db.session.deleteMany();
-  await db.credential.deleteMany();
+  await db.smsLoginChallenge.deleteMany();
   await db.user.deleteMany();
   await db.auditLog.deleteMany();
   await redis.client.flushDb();
@@ -184,51 +178,25 @@ beforeEach(async () => {
     data: {
       username: "supervisor",
       role: "ADMIN",
-      webauthnHandle: opaqueToken(),
     },
   });
   tech = await db.user.create({
-    data: { username: "technician", webauthnHandle: opaqueToken() },
+    data: { username: "technician" },
   });
   other = await db.user.create({
-    data: { username: "other-technician", webauthnHandle: opaqueToken() },
+    data: { username: "other-technician" },
   });
-  const setup = auth.sessions.fresh(admin.id, null, true);
-  await db.session.create({ data: setup.data });
-  const enrolled = await authPost(
-    "/card-number/register",
-    { userId: admin.id, label: "Supervisor card", cardNumber: "10000001" },
-    "nfc_session=" + setup.token,
-  ).expect(201);
-  adminCookie = cookie(enrolled);
-  await authPost(
-    "/card-number/register",
-    { userId: tech.id, label: "Technician card", cardNumber: "10000002" },
-    adminCookie,
-  ).expect(201);
-  await authPost(
-    "/card-number/register",
-    { userId: other.id, label: "Other card", cardNumber: "10000003" },
-    adminCookie,
-  ).expect(201);
-  techCookie = cookie(
-    await authPost("/card-number/login", { cardNumber: "10000002" }).expect(
-      200,
-    ),
-  );
-  otherCookie = cookie(
-    await authPost("/card-number/login", { cardNumber: "10000003" }).expect(
-      200,
-    ),
-  );
+  adminCookie = await sessionFor(admin.id);
+  techCookie = await sessionFor(tech.id);
+  otherCookie = await sessionFor(other.id);
 });
-describe("Card-authenticated engineering operations", () => {
-  it("requires a real card session and excludes bootstrap-only sessions", async () => {
+describe("Session-authenticated engineering operations", () => {
+  it("requires a current session and rejects expired sessions", async () => {
     await get("/dashboard", "").expect(401);
     await post("/work-orders", work(), "").expect(401);
-    const setup = auth.sessions.fresh(admin.id, null, true);
-    await db.session.create({ data: setup.data });
-    await get("/dashboard", "nfc_session=" + setup.token).expect(403);
+    const expired = auth.sessions.fresh(admin.id);
+    await db.session.create({ data: { ...expired.data, expiresAt: new Date(0) } });
+    await get("/dashboard", "nfc_session=" + expired.token).expect(401);
     await get("/dashboard", techCookie).expect(200);
   });
   it("creates persistent work orders, assigns staff and records audit events", async () => {
@@ -568,15 +536,8 @@ describe("Card-authenticated engineering operations", () => {
     expect(history.body.total).toBe(1);
     expect(history.body.orders[0].planId).toBe(one.id);
   });
-  it("revoked and logged-out cards cannot access the new modules", async () => {
-    const credential = await db.credential.findFirstOrThrow({
-      where: { userId: tech.id },
-    });
-    await authPost(
-      `/credentials/${credential.id}/revoke`,
-      {},
-      adminCookie,
-    ).expect(204);
+  it("revoked and logged-out sessions cannot access the new modules", async () => {
+    await db.user.update({ where: { id: tech.id }, data: { sessionsRevokedAt: new Date() } });
     await get("/dashboard", techCookie).expect(401);
     await post("/work-orders", work(), techCookie).expect(401);
     await authPost("/logout", {}, otherCookie).expect(204);
@@ -679,7 +640,7 @@ async function inspectionJob(extra: object = {}) {
   ).body;
 }
 describe("Asset register, inspection results and independent sign-offs", () => {
-  it("protects asset registration, edits and reads with current card sessions", async () => {
+  it("protects asset registration, edits and reads with current sessions", async () => {
     await get("/assets", "").expect(401);
     await post("/assets", assetBody(), techCookie).expect(403);
     const asset = await registeredAsset();
@@ -990,7 +951,7 @@ describe("Review queues and current authorization", () => {
     expect((await get("/work-orders?review=PENDING")).body.total).toBe(0);
     expect((await get("/work-orders?review=APPROVED")).body.total).toBe(1);
   });
-  it("rejects revoked card sessions for assets and reviews", async () => {
+  it("rejects revoked sessions for assets and reviews", async () => {
     const order = await createWork({}, techCookie);
     await patch(
       `/work-orders/${order.id}`,
@@ -1002,10 +963,7 @@ describe("Review queues and current authorization", () => {
       { status: "COMPLETED" },
       techCookie,
     ).expect(200);
-    await db.credential.updateMany({
-      where: { userId: admin.id },
-      data: { revokedAt: new Date() },
-    });
+    await db.user.update({ where: { id: admin.id }, data: { sessionsRevokedAt: new Date() } });
     await post("/assets", assetBody()).expect(401);
     await post(`/work-orders/${order.id}/reviews`, {
       stage: "SUPERVISOR",
@@ -1156,10 +1114,7 @@ describe("Defect follow-ups and task notifications", () => {
       followUp({ managerId: null }),
       techCookie,
     ).expect(403);
-    await db.credential.updateMany({
-      where: { userId: tech.id },
-      data: { revokedAt: new Date() },
-    });
+    await db.user.update({ where: { id: tech.id }, data: { sessionsRevokedAt: new Date() } });
     await post(followPath(source), followUp(), techCookie).expect(401);
     expect(
       await db.workOrder.count({ where: { sourceItemId: source.items[0].id } }),
@@ -1617,15 +1572,12 @@ describe("Follow-up scheduling and delivery boundaries", () => {
     expect(after.nextDueAt).toEqual(scheduled.nextDueAt);
     expect(after.updatedAt).toEqual(scheduled.updatedAt);
   });
-  it("blocks anonymous/bootstrap and revoked sessions from private notification access", async () => {
+  it("blocks anonymous/expired and revoked sessions from private notification access", async () => {
     await get("/notifications", "").expect(401);
-    const setup = auth.sessions.fresh(admin.id, null, true);
-    await db.session.create({ data: setup.data });
-    await get("/notifications", "nfc_session=" + setup.token).expect(403);
-    await db.credential.updateMany({
-      where: { userId: tech.id },
-      data: { revokedAt: new Date() },
-    });
+    const expired = auth.sessions.fresh(admin.id);
+    await db.session.create({ data: { ...expired.data, expiresAt: new Date(0) } });
+    await get("/notifications", "nfc_session=" + expired.token).expect(401);
+    await db.user.update({ where: { id: tech.id }, data: { sessionsRevokedAt: new Date() } });
     await get("/notifications", techCookie).expect(401);
     await post("/notifications/whatsapp/opt-out", {}, techCookie).expect(401);
   });
@@ -2107,7 +2059,7 @@ describe("Job evidence, linked custody and manager attention", () => {
   async function tool() {
     return (
       await post("/tools", {
-        assetTag: "QA-TOOL-01",
+        categoryId: (await db.toolCategory.findUniqueOrThrow({where:{code:"PWT"}})).id,
         name: "Torque wrench",
       }).expect(201)
     ).body;
@@ -2343,51 +2295,26 @@ describe("Staff and user administration", () => {
       const result = await post("/staff", {
         username,
         fullName: "New Technician",
+        phoneNumber: username.endsWith("a") ? "+9607000091" : "+9607000092",
       }).expect(201);
-      expect(result.body.staffNumber).toBeNull();
+      expect(result.body.staffNumber).toMatch(/^STF-\d{3,}$/);
     }
   });
-  it("enrolls a card for a newly created staff account and signs in without a username", async () => {
-    const user = (
-      await post("/staff", {
-        username: "card-ready-staff",
-        fullName: "New Technician",
-      }).expect(201)
-    ).body;
-    await authPost(
-      "/card-number/register",
-      { userId: user.id, label: "New staff card", cardNumber: "20260099" },
-      adminCookie,
-    ).expect(201);
-    const signedIn = await authPost("/card-number/login", {
-      cardNumber: "20260099",
-    }).expect(200);
-    const session = await request(server)
-      .get("/api/auth/session")
-      .set("Cookie", cookie(signedIn))
-      .expect(200);
-    expect(session.body.user.id).toBe(user.id);
-    expect(session.body.user.role).toBe("TECHNICIAN");
-    expect((await get(`/staff/${user.id}`)).body._count.credentials).toBe(1);
-  });
-  it("rejects stale administrator authority inside enrollment after sessions are ended", async () => {
+  it("rejects stale administrator authority after sessions are ended", async () => {
     const actor = await auth.sessions.resolve(adminCookie.split("=")[1]);
-    await post(`/staff/${admin.id}/end-sessions`, {
-      expectedUpdatedAt: admin.updatedAt.toISOString(),
-    }).expect(200);
-    await expect(
-      db.$transaction((tx) => auth.adminInTransaction(tx, actor!)),
-    ).rejects.toMatchObject({ status: 403 });
+    await post(`/staff/${admin.id}/end-sessions`, { expectedUpdatedAt: admin.updatedAt.toISOString() }).expect(200);
+    await expect(db.$transaction(tx => new EngineeringService(auth).writeSession(tx, actor!))).rejects.toMatchObject({ status: 401 });
     await get("/staff").expect(401);
   });
 
+  let phoneSequence = 200;
   const profile = (extra: object = {}) => ({
     username: "new-electrician",
     fullName: "Aisha Ahmed",
-    staffNumber: "eng-020",
     jobTitle: "Electrician",
     department: "Engineering",
     email: "aisha@example.test",
+    phoneNumber: "+9607" + String(++phoneSequence).padStart(6, "0"),
     role: "TECHNICIAN",
     ...extra,
   });
@@ -2400,16 +2327,17 @@ describe("Staff and user administration", () => {
       jobTitle?: string;
       department?: string;
       email?: string;
+      phoneNumber?: string | null;
       role?: string;
       active?: boolean;
     },
     extra: object = {},
   ) => ({
     fullName: staff.fullName || staff.username,
-    staffNumber: staff.staffNumber ?? "",
     jobTitle: staff.jobTitle ?? "",
     department: staff.department || "Engineering",
     email: staff.email ?? "",
+    phoneNumber: staff.phoneNumber ?? null,
     role: staff.role ?? "TECHNICIAN",
     active: staff.active ?? true,
     expectedUpdatedAt: staff.updatedAt,
@@ -2421,7 +2349,7 @@ describe("Staff and user administration", () => {
   async function account(id = tech.id) {
     return (await get(`/staff/${id}`).expect(200)).body;
   }
-  it("requires a full administrator card session for staff reads and writes", async () => {
+  it("requires a full administrator session for staff reads and writes", async () => {
     await get("/staff", "").expect(401);
     await get("/staff", techCookie).expect(403);
     await get(`/staff/${admin.id}`, techCookie).expect(403);
@@ -2436,20 +2364,17 @@ describe("Staff and user administration", () => {
       { expectedUpdatedAt: admin.updatedAt.toISOString() },
       techCookie,
     ).expect(403);
-    const bootstrap = auth.sessions.fresh(admin.id, null, true);
-    await db.session.create({ data: bootstrap.data });
-    await get("/staff", "nfc_session=" + bootstrap.token).expect(403);
+    const expired = auth.sessions.fresh(admin.id);
+    await db.session.create({ data: { ...expired.data, expiresAt: new Date(0) } });
+    await get("/staff", "nfc_session=" + expired.token).expect(401);
   });
-  it("creates a staff profile with a safe stable account reference and no card or session", async () => {
+  it("creates a staff profile with a phone number and no session", async () => {
     const created = await createStaff();
-    expect(created.staffNumber).toBe("ENG-020");
+    expect(created.staffNumber).toMatch(/^STF-\d{3,}$/);
     expect(created.active).toBe(true);
     expect(created.role).toBe("TECHNICIAN");
     expect(created).not.toHaveProperty("webauthnHandle");
     expect(created).not.toHaveProperty("sessionsRevokedAt");
-    expect(await db.credential.count({ where: { userId: created.id } })).toBe(
-      0,
-    );
     expect(await db.session.count({ where: { userId: created.id } })).toBe(0);
     expect(
       await db.auditLog.count({
@@ -2466,16 +2391,13 @@ describe("Staff and user administration", () => {
       ),
     ).toBe(true);
   });
-  it("rejects duplicate usernames and normalized staff numbers while allowing optional numbers", async () => {
-    await createStaff();
-    await post("/staff", profile({ staffNumber: "other" })).expect(409);
-    await post(
-      "/staff",
-      profile({ username: "someone-else", staffNumber: "Eng-020" }),
-    ).expect(409);
-    await createStaff({ username: "un-numbered-1", staffNumber: "" });
-    await createStaff({ username: "un-numbered-2", staffNumber: "" });
-    expect(await db.user.count()).toBe(6);
+  it("assigns increasing staff numbers and rejects client-supplied numbers", async () => {
+    const first = await createStaff();
+    const second = await createStaff({username:"another-user"});
+    expect(Number(second.staffNumber.slice(4))).toBe(Number(first.staffNumber.slice(4))+1);
+    await post("/staff",profile()).expect(409);
+    await post("/staff",profile({username:"manual-number",staffNumber:"STF-001"})).expect(400);
+    await patch(`/staff/${first.id}`,{...edit(first),staffNumber:"STF-999"}).expect(400);
   });
   it("rejects malformed profiles, invalid roles and client attribution fields", async () => {
     await post("/staff", profile({ fullName: "" })).expect(400);
@@ -2490,16 +2412,15 @@ describe("Staff and user administration", () => {
     }).expect(400);
   });
   it("searches and paginates staff profiles with status and role filters", async () => {
-    await createStaff();
+    const activeUser = await createStaff();
     const otherUser = await createStaff({
       username: "inactive-user",
-      staffNumber: "ENG-021",
     });
     await patch(
       `/staff/${otherUser.id}`,
       edit(otherUser, { active: false }),
     ).expect(200);
-    const list = (await get("/staff?search=ENG-02&status=ACTIVE").expect(200))
+    const list = (await get("/staff?search="+activeUser.staffNumber+"&status=ACTIVE").expect(200))
       .body;
     expect(list.total).toBe(1);
     expect(list.users[0].username).toBe("new-electrician");
@@ -2538,29 +2459,18 @@ describe("Staff and user administration", () => {
       await patch(`/staff/${tech.id}`, edit(old, { active: false })).expect(200)
     ).body;
     await get("/my-work", techCookie).expect(401);
-    await authPost("/card-number/login", { cardNumber: "10000002" }).expect(
-      401,
-    );
+    expect((await db.user.findUniqueOrThrow({where:{id:tech.id}})).active).toBe(false);
     expect(
       (await get("/team")).body.users.some(
         (u: { id: string }) => u.id === tech.id,
       ),
     ).toBe(false);
     await post("/work-orders", work({ assignedToId: tech.id })).expect(400);
-    await authPost(
-      "/card-number/register",
-      { userId: tech.id, label: "Inactive card", cardNumber: "10000004" },
-      adminCookie,
-    ).expect(404);
     await patch(`/staff/${tech.id}`, edit(inactive, { active: true })).expect(
       200,
     );
     await get("/my-work", techCookie).expect(401);
-    const newCookie = cookie(
-      await authPost("/card-number/login", { cardNumber: "10000002" }).expect(
-        200,
-      ),
-    );
+    const newCookie = await sessionFor(tech.id);
     await get("/my-work", newCookie).expect(200);
   });
   it("invalidates existing sessions on promotion and demotion without granting access through old cookies", async () => {
@@ -2571,30 +2481,18 @@ describe("Staff and user administration", () => {
       )
     ).body;
     await get("/staff", techCookie).expect(401);
-    const promotedCookie = cookie(
-      await authPost("/card-number/login", { cardNumber: "10000002" }).expect(
-        200,
-      ),
-    );
+    const promotedCookie = await sessionFor(tech.id);
     await get("/staff", promotedCookie).expect(200);
     await patch(
       `/staff/${tech.id}`,
       edit(promoted, { role: "TECHNICIAN" }),
     ).expect(200);
     await get("/staff", promotedCookie).expect(401);
-    const demotedCookie = cookie(
-      await authPost("/card-number/login", { cardNumber: "10000002" }).expect(
-        200,
-      ),
-    );
+    const demotedCookie = await sessionFor(tech.id);
     await get("/staff", demotedCookie).expect(403);
   });
-  it("ends every current session but allows fresh card login", async () => {
-    const second = cookie(
-      await authPost("/card-number/login", { cardNumber: "10000002" }).expect(
-        200,
-      ),
-    );
+  it("ends every current session but allows fresh login", async () => {
+    const second = await sessionFor(tech.id);
     const staff = await account();
     expect(staff.activeSessions).toBe(2);
     await post(`/staff/${tech.id}/end-sessions`, {
@@ -2603,9 +2501,7 @@ describe("Staff and user administration", () => {
     await get("/my-work", techCookie).expect(401);
     await get("/my-work", second).expect(401);
     expect((await account()).activeSessions).toBe(0);
-    await authPost("/card-number/login", { cardNumber: "10000002" }).expect(
-      200,
-    );
+    await sessionFor(tech.id);
     expect((await account()).activeSessions).toBe(1);
     expect(
       await db.auditLog.count({
@@ -2647,7 +2543,7 @@ describe("Staff and user administration", () => {
     const job = await createWork({ assignedToId: tech.id });
     const t = (
       await post("/tools", {
-        assetTag: "STAFF-TOOL-1",
+        categoryId: (await db.toolCategory.findUniqueOrThrow({where:{code:"PWT"}})).id,
         name: "Multimeter",
       }).expect(201)
     ).body;
@@ -2666,8 +2562,7 @@ describe("Staff and user administration", () => {
     expect(detail._count.toolHoldings).toBe(1);
     expect(detail.assignedWorkOrders[0].id).toBe(job.id);
     expect(detail.toolHoldings[0].tool.id).toBe(t.id);
-    expect(detail.credentials[0]).not.toHaveProperty("cardNumberDigest");
-    expect(detail.credentials[0]).not.toHaveProperty("publicKey");
+    expect(detail).not.toHaveProperty("credentials");
     await post(`/tools/${t.id}/issues/${issue.id}/return`, {
       condition: "GOOD",
     }).expect(200);
@@ -2675,6 +2570,23 @@ describe("Staff and user administration", () => {
     expect((await get(`/work-orders/${job.id}`)).body.assignedToId).toBe(
       tech.id,
     );
+  });
+  it("requires a Maldives login phone and rejects duplicate normalized numbers", async () => {
+    const created = await createStaff({ phoneNumber: "7000095" });
+    expect(created.phoneNumber).toBe("+9607000095");
+    await post("/staff", profile({ username: "duplicate-phone", phoneNumber: "+9607000095" })).expect(409);
+    await post("/staff", profile({ phoneNumber: "+15555555555" })).expect(400);
+    const body = profile();
+    const { phoneNumber: _, ...withoutPhone } = body;
+    await post("/staff", withoutPhone).expect(400);
+  });
+  it("ends existing sessions when an administrator changes a login phone", async () => {
+    const before = await account();
+    await patch(`/staff/${tech.id}`, edit(before, { phoneNumber: "+9607000096" })).expect(200);
+    await get("/my-work", techCookie).expect(401);
+    expect((await account()).phoneNumber).toBe("+9607000096");
+    const team = (await get("/team")).body;
+    expect(JSON.stringify(team)).not.toContain("7000096");
   });
   it("rejects user-management writes from the wrong origin", async () => {
     await request(server)
@@ -2698,7 +2610,6 @@ describe("Technician, supervisor and manager permissions", () => {
         username: "operations-supervisor",
         fullName: "Operations Supervisor",
         role: "SUPERVISOR",
-        webauthnHandle: opaqueToken(),
       },
     });
     manager = await db.user.create({
@@ -2706,29 +2617,10 @@ describe("Technician, supervisor and manager permissions", () => {
         username: "engineering-manager",
         fullName: "Engineering Manager",
         role: "MANAGER",
-        webauthnHandle: opaqueToken(),
       },
     });
-    for (const [user, number] of [
-      [supervisor, "30000001"],
-      [manager, "30000002"],
-    ] as const) {
-      await authPost(
-        "/card-number/register",
-        { userId: user.id, label: "Role test card", cardNumber: number },
-        adminCookie,
-      ).expect(201);
-    }
-    supervisorCookie = cookie(
-      await authPost("/card-number/login", { cardNumber: "30000001" }).expect(
-        200,
-      ),
-    );
-    managerCookie = cookie(
-      await authPost("/card-number/login", { cardNumber: "30000002" }).expect(
-        200,
-      ),
-    );
+    supervisorCookie = await sessionFor(supervisor.id);
+    managerCookie = await sessionFor(manager.id);
   });
   async function submitted() {
     const job = await inspectionJob({ managerId: manager.id });
@@ -2749,10 +2641,10 @@ describe("Technician, supervisor and manager permissions", () => {
     const user = (await get(`/staff/${userId}`)).body;
     await patch(`/staff/${userId}`, {
       fullName: user.fullName || user.username,
-      staffNumber: user.staffNumber ?? "",
       jobTitle: user.jobTitle,
       department: user.department,
       email: user.email,
+      phoneNumber: user.phoneNumber,
       active: true,
       role,
       expectedUpdatedAt: user.updatedAt,
@@ -2807,10 +2699,10 @@ describe("Technician, supervisor and manager permissions", () => {
       await get("/staff", c).expect(403);
       await get("/notifications/contacts", c).expect(403);
       await authPost(
-        "/card-number/register",
+        "/register/options",
         { userId: other.id, label: "Unauthorized", cardNumber: "40000000" },
         c,
-      ).expect(403);
+      ).expect(404);
     }
     await post(
       "/work-orders",
@@ -2885,11 +2777,7 @@ describe("Technician, supervisor and manager permissions", () => {
     const job = await submitted();
     await review(job.id, "SUPERVISOR", supervisorCookie).expect(200);
     await roleUpdate(supervisor.id, "MANAGER");
-    const promoted = cookie(
-      await authPost("/card-number/login", { cardNumber: "30000001" }).expect(
-        200,
-      ),
-    );
+    const promoted = await sessionFor(supervisor.id);
     await review(job.id, "MANAGEMENT", promoted).expect(403);
     expect((await get("/my-work?view=reviews", promoted)).body.total).toBe(0);
     await review(job.id, "MANAGEMENT", managerCookie).expect(200);
@@ -2927,11 +2815,7 @@ describe("Technician, supervisor and manager permissions", () => {
         "test",
       ),
     ).rejects.toMatchObject({ status: 401 });
-    const fresh = cookie(
-      await authPost("/card-number/login", { cardNumber: "30000001" }).expect(
-        200,
-      ),
-    );
+    const fresh = await sessionFor(supervisor.id);
     await review(job.id, "SUPERVISOR", fresh).expect(403);
     expect(await db.workReview.count({ where: { stage: "SUPERVISOR" } })).toBe(
       0,
@@ -3087,7 +2971,7 @@ describe("Private Telegram task notifications", () => {
     ).expect(409);
     expect((await settings()).body.configured).toBe(false);
   });
-  it("binds a hashed one-use link to the current card session and requires in-app confirmation", async () => {
+  it("binds a hashed one-use link to the current session and requires in-app confirmation", async () => {
     const request = await link();
     expect(request.url).toMatch(
       /^https:\/\/t.me\/engineering_updates_bot\?start=link_/,
@@ -3169,11 +3053,7 @@ describe("Private Telegram task notifications", () => {
     const request = await link();
     await receive(request.token);
     const pending = (await settings()).body.pending;
-    const second = cookie(
-      await authPost("/card-number/login", { cardNumber: "10000002" }).expect(
-        200,
-      ),
-    );
+    const second = await sessionFor(tech.id);
     expect((await settings(second)).body.pending).toBeNull();
     await post(
       "/notifications/telegram/confirm",
@@ -3511,7 +3391,7 @@ describe("Global administrator Telegram configuration", () => {
       ),
     ).toBe(false);
   });
-  it("requires a recent card session and an encryption key", async () => {
+  it("requires a recent session and an encryption key", async () => {
     config.INTEGRATION_ENCRYPTION_KEY = undefined;
     await save().expect(503);
     config.INTEGRATION_ENCRYPTION_KEY = "ab".repeat(32);
@@ -3838,5 +3718,68 @@ describe("Structured work blockers", () => {
       patch(`/work-orders/${job.id}`, payload),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  });
+});
+
+describe("automatic maintenance completion and recurrence",()=>{
+  it("advances an automatically created run once on submission and schedules the next due run",async()=>{
+    const today=todayValue(config.OPERATIONS_TIME_ZONE);
+    const p=await createPlan({nextDueAt:today.toISOString().slice(0,10),intervalDays:7,items:[{label:"Visual inspection",required:true}]});
+    const scheduler=new OperationsScheduler(auth);
+    expect((await scheduler.runOnce()).created).toBe(1);
+    const order=await db.workOrder.findFirstOrThrow({where:{planId:p.id},include:{items:true}});
+    await patch(`/work-orders/${order.id}`,{assignedToId:tech.id}).expect(200);
+    await patch(`/work-orders/${order.id}`,{status:"IN_PROGRESS"},techCookie).expect(200);
+    await patch(`/work-orders/${order.id}/items/${order.items[0]!.id}`,{checked:true},techCookie).expect(200);
+    await patch(`/work-orders/${order.id}`,{status:"COMPLETED"},techCookie).expect(200);
+    const plan=await db.maintenancePlan.findUniqueOrThrow({where:{id:p.id}});
+    const expected=new Date(today);expected.setUTCDate(expected.getUTCDate()+7);
+    expect(plan.nextDueAt).toEqual(expected);
+    expect((await scheduler.runOnce()).created).toBe(0);
+    const nextMorning=new Date(expected.toISOString().slice(0,10)+"T04:00:00Z");
+    expect((await scheduler.runOnce(nextMorning)).created).toBe(1);
+    expect(await db.workOrder.count({where:{planId:p.id}})).toBe(2);
+  });
+});
+
+describe("coordinator scheduler settings and default plan technicians",()=>{
+  const saveSettings=(body:object,c=adminCookie,origin=config.APP_ORIGIN)=>request(server).put("/api/engineering/scheduler-settings").set("Origin",origin).set("Cookie",c).send(body);
+  it("lets all coordinator roles edit time/frequency and rejects technicians, anonymous and stale writes",async()=>{
+    const defaults=(await get("/scheduler-settings",techCookie).expect(200)).body;
+    expect(defaults).toMatchObject({blockedReminderTime:"09:00",blockedReminderEveryDays:1,updatedAt:null});
+    const body={blockedReminderTime:"14:45",blockedReminderEveryDays:7,expectedUpdatedAt:null};
+    await saveSettings(body,"").expect(401);await saveSettings(body,techCookie).expect(403);
+    await saveSettings(body,adminCookie,"https://evil.example").expect(403);
+    for(const role of ["SUPERVISOR","MANAGER","ADMIN"] as const){
+      await db.user.update({where:{id:other.id},data:{role}});
+      const current=(await get("/scheduler-settings")).body;
+      await saveSettings({...body,expectedUpdatedAt:current.updatedAt},otherCookie).expect(200);
+    }
+    await saveSettings(body).expect(409);
+    expect(await db.auditLog.count({where:{event:"scheduler_settings_updated"}})).toBe(3);
+  });
+  it("rejects invalid reminder times, intervals and forged settings fields",async()=>{
+    const valid={blockedReminderTime:"09:30",blockedReminderEveryDays:1,expectedUpdatedAt:null};
+    for(const time of ["9:30","24:00","12:60",""]) await saveSettings({...valid,blockedReminderTime:time}).expect(400);
+    for(const days of [0,366,1.5]) await saveSettings({...valid,blockedReminderEveryDays:days}).expect(400);
+    await saveSettings({...valid,actorId:tech.id}).expect(400);
+    expect(await db.operationsSettings.count()).toBe(0);
+  });
+  it("lets coordinators assign default technicians, retains existing assignments and enforces eligibility",async()=>{
+    for(const role of ["SUPERVISOR","MANAGER","ADMIN"] as const){
+      await db.user.update({where:{id:other.id},data:{role}});
+      const p=(await post("/maintenance-plans",plan({defaultTechnicianId:tech.id}),otherCookie).expect(201)).body;
+      expect(p.defaultTechnicianId).toBe(tech.id);
+    }
+    await post("/maintenance-plans",plan({defaultTechnicianId:tech.id}),techCookie).expect(403);
+    await post("/maintenance-plans",plan({defaultTechnicianId:other.id})).expect(400);
+    await post("/maintenance-plans",plan({defaultTechnicianId:crypto.randomUUID()})).expect(400);
+    const p=await createPlan({defaultTechnicianId:tech.id});
+    const job=(await post(`/maintenance-plans/${p.id}/work-orders`,{}).expect(201)).body;
+    expect(job.assignedToId).toBe(tech.id);
+    await patch(`/maintenance-plans/${p.id}`,{defaultTechnicianId:null,expectedUpdatedAt:p.updatedAt}).expect(200);
+    expect((await get(`/work-orders/${job.id}`)).body.assignedToId).toBe(tech.id);
+    await db.user.update({where:{id:tech.id},data:{active:false}});
+    await post("/maintenance-plans",plan({defaultTechnicianId:tech.id})).expect(400);
   });
 });

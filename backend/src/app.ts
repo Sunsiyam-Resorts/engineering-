@@ -56,12 +56,12 @@ export function createApp(auth: AuthService) {
       status = 409;
       code = req.originalUrl.startsWith("/api/engineering")
         ? "record_conflict"
-        : "credential_already_registered";
+        : "record_conflict";
     } else if (error?.type === "entity.too.large") {
       status = 413;
       code = "request_too_large";
     }
-    // Verification errors must not disclose card existence, key material, or library internals.
+    // Verification errors must not disclose account existence or internal details.
     else if (req.path.endsWith("/verify") && !error?.code?.startsWith("P")) {
       status = 401;
       code = "authentication_failed";

@@ -186,7 +186,7 @@ export function TelegramSettings() {
               )}
               <p className="text-xs text-slate-500">
                 Telegram sends notifications only. Sign-in and work approvals
-                still require your card and department role.
+                still require SMS sign-in and your department role.
               </p>
             </div>
           )}

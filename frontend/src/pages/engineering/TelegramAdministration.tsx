@@ -139,7 +139,7 @@ function Administration() {
                     className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950"
                   >
                     Server encryption is not ready. An operator must configure
-                    the private encryption key before a token can be saved. Card
+                    the private encryption key before a token can be saved. SMS
                     login remains available.
                   </p>
                 )}
@@ -223,7 +223,7 @@ function Administration() {
                   )}
                 </div>
                 <p className="text-xs text-slate-500">
-                  Credential changes and test sends require a card sign-in
+                  Credential changes and test sends require an SMS sign-in
                   within the last 15 minutes. Verified:{" "}
                   {timestampLabel(settings.verifiedAt, undefined, true)}.
                 </p>
@@ -243,10 +243,10 @@ function Administration() {
                               "/administration/notifications?channel=telegram",
                             ),
                         );
-                      }, "Sign in with your administrator card again.")
+                      }, "Sign in with your administrator account again using an SMS code.")
                     }
                   >
-                    Sign in again with my card
+                    Sign in again with an SMS code
                   </button>
                 )}
             </form>
@@ -263,7 +263,7 @@ function Administration() {
             </div>
             <div className="p-6">
               <p className="mb-4 text-sm text-slate-600">
-                Each person signs in with their own card and connects their own
+                Each person signs in with their own phone number and connects their own
                 Telegram account from Notifications. Select a job with a
                 distinct assigned staff member and task manager. Their private
                 chat IDs are never entered here.

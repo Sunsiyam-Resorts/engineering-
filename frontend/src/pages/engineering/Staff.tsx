@@ -139,7 +139,7 @@ function Directory() {
                         </span>
                         <RoleBadge role={user.role} />
                         <span className="text-slate-500">
-                          {user._count?.credentials ?? 0} cards ·{" "}
+                          {user.phoneNumber ? "SMS login ready" : "Phone number needed"} ·{" "}
                           {user._count?.assignedWorkOrders ?? 0} jobs ·{" "}
                           {user._count?.toolHoldings ?? 0} tools
                         </span>

@@ -28,18 +28,11 @@ const config: Config = {
   NODE_ENV: "test",
   WHATSAPP_ENABLED: false,
   TELEGRAM_ENABLED: false,
-  ENABLE_CARD_NUMBER_LOGIN: false,
-  ENABLE_CARD_NUMBER_TEST_MODE: true,
-  CARD_NUMBER_TEST_KEY: "cd".repeat(32),
   PORT: 3000,
   DATABASE_URL: dbURL,
   REDIS_URL: redisURL,
   APP_ORIGIN: "http://localhost:5173",
-  RP_ID: "localhost",
-  RP_NAME: "Engineering",
   OPERATIONS_TIME_ZONE: "Indian/Maldives",
-  SESSION_TTL_SECONDS: 3600,
-  CHALLENGE_TTL_SECONDS: 120,
   TRUST_PROXY_HOPS: 0,
 };
 const db = createDatabase(dbURL),
@@ -50,6 +43,7 @@ let admin: Awaited<ReturnType<typeof db.user.create>>,
   tech: typeof admin,
   other: typeof admin;
 let adminCookie: string, techCookie: string, otherCookie: string;
+let powerCategoryId: string, electricalCategoryId: string;
 const post = (path: string, body: object = {}, c = adminCookie) =>
   request(server)
     .post("/api/engineering" + path)
@@ -72,14 +66,10 @@ const authPost = (path: string, body: object, c = "") =>
     .set("Origin", config.APP_ORIGIN)
     .set("Cookie", c)
     .send(body);
-function cookie(response: request.Response) {
-  const values = response.headers["set-cookie"] as unknown as string[];
-  const value = values?.find(
-    (value) =>
-      value.startsWith("nfc_session=") && !value.startsWith("nfc_session=;"),
-  );
-  if (!value) throw new Error(JSON.stringify(response.body));
-  return value.split(";")[0]!;
+async function sessionFor(userId: string) {
+  const session = auth.sessions.fresh(userId);
+  await db.session.create({ data: session.data });
+  return "nfc_session=" + session.token;
 }
 beforeAll(async () => {
   await db.$connect();
@@ -102,6 +92,9 @@ beforeEach(async () => {
   await db.workOrder.updateMany({ data: { sourceItemId: null } });
   await db.toolIssue.deleteMany();
   await db.tool.deleteMany();
+  await db.toolCategory.deleteMany();
+  powerCategoryId = (await db.toolCategory.create({data:{name:"Power tools",code:"PWT"}})).id;
+  electricalCategoryId = (await db.toolCategory.create({data:{name:"Electrical tools",code:"ELT"}})).id;
   await db.workReview.deleteMany();
   await db.workOrderComment.deleteMany();
   await db.workOrderItem.deleteMany();
@@ -109,9 +102,10 @@ beforeEach(async () => {
   await db.maintenanceItem.deleteMany();
   await db.maintenancePlan.deleteMany();
   await db.assetConditionChange.deleteMany();
+  await db.utilityReadingChange.deleteMany();await db.utilityReading.deleteMany();await db.utilityMeter.deleteMany();
   await db.asset.deleteMany();
   await db.session.deleteMany();
-  await db.credential.deleteMany();
+  await db.smsLoginChallenge.deleteMany();
   await db.user.deleteMany();
   await db.auditLog.deleteMany();
   await redis.client.flushDb();
@@ -119,49 +113,22 @@ beforeEach(async () => {
     data: {
       username: "supervisor",
       role: "ADMIN",
-      webauthnHandle: opaqueToken(),
     },
   });
   tech = await db.user.create({
-    data: { username: "technician", webauthnHandle: opaqueToken() },
+    data: { username: "technician" },
   });
   other = await db.user.create({
-    data: { username: "other-technician", webauthnHandle: opaqueToken() },
+    data: { username: "other-technician" },
   });
-  const setup = auth.sessions.fresh(admin.id, null, true);
-  await db.session.create({ data: setup.data });
-  const enrolled = await authPost(
-    "/card-number/register",
-    { userId: admin.id, label: "Supervisor card", cardNumber: "10000001" },
-    "nfc_session=" + setup.token,
-  ).expect(201);
-  adminCookie = cookie(enrolled);
-  await authPost(
-    "/card-number/register",
-    { userId: tech.id, label: "Technician card", cardNumber: "10000002" },
-    adminCookie,
-  ).expect(201);
-  await authPost(
-    "/card-number/register",
-    { userId: other.id, label: "Other card", cardNumber: "10000003" },
-    adminCookie,
-  ).expect(201);
-  techCookie = cookie(
-    await authPost("/card-number/login", { cardNumber: "10000002" }).expect(
-      200,
-    ),
-  );
-  otherCookie = cookie(
-    await authPost("/card-number/login", { cardNumber: "10000003" }).expect(
-      200,
-    ),
-  );
+  adminCookie = await sessionFor(admin.id);
+  techCookie = await sessionFor(tech.id);
+  otherCookie = await sessionFor(other.id);
 });
 
 const toolBody = (extra: object = {}) => ({
-  assetTag: "ENG-T001",
   name: "Cordless drill",
-  category: "Power tools",
+  categoryId: powerCategoryId,
   serialNumber: "DR-001",
   description: "Includes battery and case.",
   ...extra,
@@ -186,14 +153,14 @@ describe("Tool register, staff custody and recorded returns", () => {
   it("requires card authentication and blocks setup-only access", async () => {
     await get("/tools", "").expect(401);
     await post("/tools", toolBody(), "").expect(401);
-    const setup = auth.sessions.fresh(admin.id, null, true);
-    await db.session.create({ data: setup.data });
-    await get("/tools", "nfc_session=" + setup.token).expect(403);
+    const expired = auth.sessions.fresh(admin.id);
+    await db.session.create({ data: { ...expired.data, expiresAt: new Date(0) } });
+    await get("/tools", "nfc_session=" + expired.token).expect(401);
     await get("/tools", techCookie).expect(200);
   });
   it("registers a uniquely tagged physical tool and audits it", async () => {
-    const tool = await createTool({ assetTag: "  eng-t001  " });
-    expect(tool.assetTag).toBe("ENG-T001");
+    const tool = await createTool();
+    expect(tool.assetTag).toBe("PWT-001");
     expect(tool.serviceStatus).toBe("ACTIVE");
     const detail = await get("/tools/" + tool.id).expect(200);
     expect(detail.body.tool.currentIssue).toBeNull();
@@ -203,8 +170,8 @@ describe("Tool register, staff custody and recorded returns", () => {
         where: { entityId: tool.id, event: "tool_registered" },
       }),
     ).toBe(1);
-    const duplicate = await post("/tools", toolBody()).expect(409);
-    expect(duplicate.body.error).toBe("tool_tag_exists");
+    const next = await post("/tools", toolBody()).expect(201);
+    expect(next.body.assetTag).toBe("PWT-002");
   });
   it("allows staff to read but reserves register/edit/issue/receive for administrators", async () => {
     await post("/tools", toolBody(), techCookie).expect(403);
@@ -354,7 +321,7 @@ describe("Tool register, staff custody and recorded returns", () => {
   });
   it("rejects a return ID belonging to another tool", async () => {
     const first = await createTool();
-    const second = await createTool({ assetTag: "ENG-T002" });
+    const second = await createTool();
     const issued = await issueTool(first.id);
     await post(`/tools/${second.id}/issues/${issued.body.id}/return`, {
       condition: "GOOD",
@@ -386,7 +353,6 @@ describe("Tool register, staff custody and recorded returns", () => {
   it("does not issue tools that are under maintenance or retired", async () => {
     const maintenance = await createTool({ serviceStatus: "MAINTENANCE" });
     const retired = await createTool({
-      assetTag: "ENG-T002",
       serviceStatus: "RETIRED",
     });
     expect((await issueTool(maintenance.id)).status).toBe(409);
@@ -435,9 +401,8 @@ describe("Tool register, staff custody and recorded returns", () => {
   it("filters active assignments per staff member and keeps historical returns out of My tools", async () => {
     const one = await createTool(),
       two = await createTool({
-        assetTag: "ENG-T002",
         name: "Digital multimeter",
-        category: "Electrical",
+        categoryId: electricalCategoryId,
         serialNumber: "METER-002",
       });
     const first = await issueTool(one.id, tech.id);
@@ -459,7 +424,7 @@ describe("Tool register, staff custody and recorded returns", () => {
   });
   it("calculates overdue and available counts using the department calendar", async () => {
     const tool = await createTool();
-    const second = await createTool({ assetTag: "ENG-T002" });
+    const second = await createTool();
     const issued = await issueTool(tool.id, tech.id, {
       expectedReturnAt: futureDate(0),
     });
@@ -540,10 +505,7 @@ describe("Tool register, staff custody and recorded returns", () => {
       ),
     ).rejects.toMatchObject({ status: 403 });
     expect((await issueTool(tool.id)).status).toBe(403);
-    await db.credential.updateMany({
-      where: { userId: admin.id },
-      data: { revokedAt: new Date() },
-    });
+    await db.user.update({ where: { id: admin.id }, data: { sessionsRevokedAt: new Date() } });
     await get("/tools", adminCookie).expect(401);
     expect(await db.toolIssue.count()).toBe(0);
   });
@@ -579,5 +541,127 @@ describe("Tool register, staff custody and recorded returns", () => {
       await redis.store.hit("engineering:" + tech.id, 60);
     await get("/tools", techCookie).expect(429);
     await get("/tools", otherCookie).expect(200);
+  });
+});
+
+describe("administrator-managed categories and numbering", () => {
+  it("requires an active category and rejects manually supplied tool IDs", async () => {
+    const {categoryId:_,...missing} = toolBody();
+    await post("/tools",missing).expect(400);
+    await post("/tools",toolBody({categoryId:randomUUID()})).expect(400);
+    await post("/tools",toolBody({assetTag:"PWT-999"})).expect(400);
+    await db.toolCategory.update({where:{id:powerCategoryId},data:{active:false}});
+    await post("/tools",toolBody()).expect(409);
+    expect(await db.tool.count()).toBe(0);
+  });
+  it("keeps separate sequences and allocates unique numbers concurrently", async () => {
+    await db.user.update({where:{id:other.id},data:{role:"ADMIN"}});
+    const results = await Promise.all(Array.from({length:5},(_,i)=>post("/tools",toolBody(),i%2 ? adminCookie : otherCookie)));
+    expect(results.every(r=>r.status===201)).toBe(true);
+    expect(results.map(r=>r.body.assetTag).sort()).toEqual(["PWT-001","PWT-002","PWT-003","PWT-004","PWT-005"]);
+    expect((await createTool({categoryId:electricalCategoryId})).assetTag).toBe("ELT-001");
+  });
+  it("allows only global administrators to create or deactivate categories", async () => {
+    await post("/tools/categories",{name:"Lifting equipment",code:"LFT"},techCookie).expect(403);
+    const category=(await post("/tools/categories",{name:"Lifting equipment",code:"lft"}).expect(201)).body;
+    expect(category.code).toBe("LFT");
+    const tool=await createTool({categoryId:category.id});
+    expect(tool.assetTag).toBe("LFT-001");
+    await patch(`/tools/categories/${category.id}`,{active:false,expectedUpdatedAt:category.updatedAt},techCookie).expect(403);
+    const latest=(await get("/tools/categories")).body.categories.find((c:{id:string})=>c.id===category.id);
+    await patch(`/tools/categories/${category.id}`,{active:false,expectedUpdatedAt:latest.updatedAt}).expect(200);
+    await get(`/tools/${tool.id}`).expect(200);
+    await post("/tools",toolBody({categoryId:category.id})).expect(409);
+    expect(await db.auditLog.count({where:{event:"tool_category_created",entityId:category.id}})).toBe(1);
+  });
+  it("rejects duplicate names and codes, invalid codes and stale updates", async () => {
+    await post("/tools/categories",{name:"POWER TOOLS",code:"NEW"}).expect(409);
+    await post("/tools/categories",{name:"Another category",code:"PWT"}).expect(409);
+    for(const code of ["P","1PT","P-WT","TOOLONGCODE"]) await post("/tools/categories",{name:"Invalid",code}).expect(400);
+    const category=(await get("/tools/categories")).body.categories.find((c:{id:string})=>c.id===powerCategoryId);
+    await patch(`/tools/categories/${category.id}`,{code:"1INVALID",active:true,expectedUpdatedAt:category.updatedAt}).expect(400);
+    await patch(`/tools/categories/${category.id}`,{active:false,expectedUpdatedAt:new Date(0).toISOString()}).expect(409);
+  });
+  it("retains allocated IDs beyond 999 and skips existing legacy tag collisions", async () => {
+    await db.toolCategory.update({where:{id:powerCategoryId},data:{lastNumber:999}});
+    const tool=await createTool();expect(tool.assetTag).toBe("PWT-1000");
+    await db.toolCategory.update({where:{id:powerCategoryId},data:{lastNumber:999}});
+    expect((await createTool()).assetTag).toBe("PWT-1001");
+    await patch(`/tools/${tool.id}`,{categoryId:electricalCategoryId,expectedUpdatedAt:tool.updatedAt}).expect(400);
+  });
+});
+
+describe("category name and code editing", () => {
+  it("updates existing tool prefixes and continues numbering for new IDs", async () => {
+    const first = await createTool();
+    const category = (await get("/tools/categories")).body.categories.find((c:{id:string})=>c.id===powerCategoryId);
+    const body={name:"Powered equipment",code:"pwr",expectedUpdatedAt:category.updatedAt};
+    await patch(`/tools/categories/${category.id}`,body,techCookie).expect(403);
+    const updated=(await patch(`/tools/categories/${category.id}`,body).expect(200)).body;
+    expect(updated).toMatchObject({name:"Powered equipment",code:"PWR",lastNumber:1});
+    const stored=(await get(`/tools/${first.id}`)).body.tool;
+    expect(stored).toMatchObject({assetTag:"PWR-001",category:"Powered equipment",categoryId:category.id});
+    expect((await get("/tools?search=Powered")).body.total).toBe(1);
+    expect((await createTool()).assetTag).toBe("PWR-002");
+    expect(await db.auditLog.count({where:{event:"tool_category_updated",entityId:category.id}})).toBe(1);
+    await patch(`/tools/categories/${category.id}`,body).expect(409);
+  });
+  it("rejects duplicate names and codes on edit without changing existing tools",async()=>{
+    const tool=await createTool();
+    const category=(await get("/tools/categories")).body.categories.find((c:{id:string})=>c.id===powerCategoryId);
+    await patch(`/tools/categories/${category.id}`,{name:"ELECTRICAL TOOLS",expectedUpdatedAt:category.updatedAt}).expect(409);
+    await patch(`/tools/categories/${category.id}`,{code:"ELT",expectedUpdatedAt:category.updatedAt}).expect(409);
+    expect((await get(`/tools/${tool.id}`)).body.tool.category).toBe("Power tools");
+    await patch(`/tools/categories/${category.id}`,{expectedUpdatedAt:category.updatedAt}).expect(400);
+  });
+});
+
+describe("category code changes preserve tool numbers and history", () => {
+  it("updates issued, returned and retired tools while preserving all history references",async()=>{
+    await db.toolCategory.update({where:{id:powerCategoryId},data:{lastNumber:6}});
+    const issued=await createTool();
+    const returned=await createTool();
+    const retired=await createTool({serviceStatus:"RETIRED"});
+    const openIssue=(await issueTool(issued.id)).body;
+    const pastIssue=(await issueTool(returned.id)).body;
+    await post(`/tools/${returned.id}/issues/${pastIssue.id}/return`,{condition:"GOOD"}).expect(200);
+    const before=await db.toolIssue.findMany({orderBy:{id:"asc"}});
+    const category=(await get("/tools/categories")).body.categories.find((c:{id:string})=>c.id===powerCategoryId);
+    await patch(`/tools/categories/${category.id}`,{code:"PWR",expectedUpdatedAt:category.updatedAt}).expect(200);
+    for(const [tool,tag] of [[issued,"PWR-007"],[returned,"PWR-008"],[retired,"PWR-009"]] as const){
+      const stored=(await get(`/tools/${tool.id}`)).body.tool;
+      expect(stored.assetTag).toBe(tag);expect(stored.id).toBe(tool.id);
+      expect(stored.createdAt).toBe(tool.createdAt);
+    }
+    expect(await db.toolIssue.findMany({orderBy:{id:"asc"}})).toEqual(before);
+    expect((await get(`/tools/${issued.id}`)).body.tool.currentIssue.id).toBe(openIssue.id);
+    expect((await get("/tools?search=PWR-007")).body.total).toBe(1);
+    expect((await createTool()).assetTag).toBe("PWR-010");
+    const events=await db.auditLog.findMany({where:{event:"tool_id_updated"}});
+    expect(events).toHaveLength(3);
+    expect(events.some(e=>e.entityId===issued.id&&e.reason==="PWT-007 -> PWR-007")).toBe(true);
+    await post(`/tools/${issued.id}/issues/${openIssue.id}/return`,{condition:"GOOD"}).expect(200);
+  });
+  it("rolls back category and tool changes on an ID collision",async()=>{
+    const tool=await createTool();
+    const otherTool=await createTool({categoryId:electricalCategoryId});
+    await db.tool.update({where:{id:otherTool.id},data:{assetTag:"PWR-001"}});
+    const category=(await get("/tools/categories")).body.categories.find((c:{id:string})=>c.id===powerCategoryId);
+    await patch(`/tools/categories/${category.id}`,{name:"New name",code:"PWR",expectedUpdatedAt:category.updatedAt}).expect(409);
+    expect((await db.toolCategory.findUniqueOrThrow({where:{id:category.id}})).code).toBe("PWT");
+    expect((await get(`/tools/${tool.id}`)).body.tool).toMatchObject({assetTag:"PWT-001",category:"Power tools"});
+    expect(await db.auditLog.count({where:{event:"tool_id_updated"}})).toBe(0);
+  });
+  it("preserves legacy suffixes and rejects unnumbered IDs atomically",async()=>{
+    const tool=await createTool();
+    await db.tool.update({where:{id:tool.id},data:{assetTag:"OLD-T0042"}});
+    let category=(await get("/tools/categories")).body.categories.find((c:{id:string})=>c.id===powerCategoryId);
+    await patch(`/tools/categories/${category.id}`,{code:"PWR",expectedUpdatedAt:category.updatedAt}).expect(200);
+    expect((await get(`/tools/${tool.id}`)).body.tool.assetTag).toBe("PWR-0042");
+    await db.tool.update({where:{id:tool.id},data:{assetTag:"UNNUMBERED"}});
+    category=(await get("/tools/categories")).body.categories.find((c:{id:string})=>c.id===powerCategoryId);
+    const result=await patch(`/tools/categories/${category.id}`,{code:"PWT",expectedUpdatedAt:category.updatedAt}).expect(409);
+    expect(result.body.error).toBe("tool_id_number_missing");
+    expect((await db.toolCategory.findUniqueOrThrow({where:{id:category.id}})).code).toBe("PWR");
   });
 });

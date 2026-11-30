@@ -22,10 +22,10 @@ export function StaffForm({
     [fullName, setFullName] = useState(
       staff?.fullName || staff?.username || "",
     ),
-    [staffNumber, setStaffNumber] = useState(staff?.staffNumber ?? ""),
     [jobTitle, setJobTitle] = useState(staff?.jobTitle ?? ""),
     [department, setDepartment] = useState(staff?.department ?? "Engineering"),
     [email, setEmail] = useState(staff?.email ?? ""),
+    [phoneNumber, setPhoneNumber] = useState(staff?.phoneNumber ?? ""),
     [role, setRole] = useState(staff?.role ?? "TECHNICIAN"),
     [active, setActive] = useState(staff?.active ?? true),
     [confirmed, setConfirmed] = useState(false);
@@ -40,10 +40,10 @@ export function StaffForm({
         staff ? "PATCH" : "POST",
         {
           fullName,
-          staffNumber,
           jobTitle,
           department,
           email,
+          phoneNumber,
           role,
           ...(staff
             ? { active, expectedUpdatedAt: staff.updatedAt }
@@ -77,11 +77,8 @@ export function StaffForm({
               Staff number
               <input
                 className="input mt-2"
-                maxLength={40}
-                pattern="[A-Za-z0-9._\/\-]*"
-                placeholder="e.g. ENG-001"
-                value={staffNumber}
-                onChange={(e) => setStaffNumber(e.target.value)}
+                readOnly
+                value={staff?.staffNumber ?? "Assigned automatically"}
               />
             </label>
           </div>
@@ -97,7 +94,7 @@ export function StaffForm({
               onChange={(e) => setUsername(e.target.value)}
             />
             <span className="mt-1 block text-xs text-slate-500">
-              Permanent account reference. Card login stays username-free.
+              Permanent account reference. Sign in using the registered phone number.
             </span>
           </label>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -122,6 +119,13 @@ export function StaffForm({
               />
             </label>
           </div>
+          <label className="block text-sm font-medium">
+            Login mobile number
+            <input className="input mt-2" type="tel" autoComplete="tel" required={!staff || self}
+              placeholder="+960 7XXXXXX" maxLength={20} value={phoneNumber}
+              onChange={(e) => setPhoneNumber(e.target.value)} />
+            <span className="mt-1 block text-xs text-slate-500">A unique Maldives mobile number. Changing it ends existing sessions.</span>
+          </label>
           <label className="block text-sm font-medium">
             Email (optional)
             <input
@@ -187,10 +191,10 @@ export function StaffForm({
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
               <p>
                 {!active
-                  ? "This will block sign-in and end existing sessions. Jobs, held tools, cards and history stay linked; reassign outstanding duties separately."
+                  ? "This will block sign-in and end existing sessions. Jobs, held tools and history stay linked; reassign outstanding duties separately."
                   : role === "ADMIN" && staff?.role !== "ADMIN"
-                    ? "This grants full administrator access, including staff and card management. Existing sessions will end when a role changes."
-                    : "Changing access ends existing sessions. The staff member must sign in again with an active card."}
+                    ? "This grants full administrator access, including staff and phone number management. Existing sessions will end when a role changes."
+                    : "Changing access ends existing sessions. The staff member must sign in again with an SMS code."}
               </p>
               <label className="mt-3 flex items-start gap-2">
                 <input

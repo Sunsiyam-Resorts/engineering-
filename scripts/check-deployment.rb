@@ -12,12 +12,11 @@ raise 'Data network must be internal' unless config.fetch('networks').fetch('dat
 %w[postgres redis].each do |name|
   raise "#{name} escaped data network" unless services.fetch(name).fetch('networks') == ['data']
 end
-%w[api worker migrate].each do |name|
+%w[api worker scheduler migrate].each do |name|
   service = services.fetch(name)
   env = service.fetch('environment')
   raise 'Production runtime is required' unless env.fetch('NODE_ENV') == 'production'
-  raise 'Development reader mode must be disabled' unless env.fetch('ENABLE_CARD_NUMBER_TEST_MODE') == 'false'
-  raise 'Production reader mode must be enabled' unless env.fetch('ENABLE_CARD_NUMBER_LOGIN') == 'true'
+  %w[MSGOWL_ACCESS_KEY MSGOWL_SENDER_ID].each { |key| raise 'SMS configuration required' unless env.fetch(key).include?(':?') }
   raise 'One normalized proxy hop required' unless env.fetch('TRUST_PROXY_HOPS') == '1'
   raise 'Read-only application filesystem required' unless service.fetch('read_only')
 end
@@ -32,7 +31,7 @@ ignore = root.join('.dockerignore').read
 %w[**/.env **/.env.* **/.local deploy/production.env deploy/tls].each do |pattern|
   raise 'Secret-bearing build context exclusion missing' unless ignore.lines.map(&:strip).include?(pattern)
 end
-puts 'Static deployment invariants passed: HTTP origin, HTTPS forwarding, proxy restriction, private databases, persistent PostgreSQL, production reader mode.'
+puts 'Static deployment invariants passed: HTTP origin, HTTPS forwarding, proxy restriction, private databases, persistent PostgreSQL, SMS authentication.'
 
 raise 'Application must not receive the PostgreSQL administrator password' if services['api']['environment'].key?('POSTGRES_PASSWORD')
 raise 'PostgreSQL bootstrap must use a distinct administrator' unless services['postgres']['environment']['POSTGRES_USER'] == 'postgres'

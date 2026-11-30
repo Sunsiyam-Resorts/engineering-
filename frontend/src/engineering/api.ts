@@ -124,7 +124,10 @@ export type WorkOrder = {
   items?: Check[];
   comments?: { id: string; body: string; author: Person; createdAt: string }[];
 };
+export type ReminderSettings = {blockedReminderTime:string;blockedReminderEveryDays:number;updatedAt:string|null;timeZone:string};
 export type Plan = {
+  defaultTechnicianId:string|null;
+  defaultTechnician?:Person|null;
   updatedAt: string;
   id: string;
   title: string;
@@ -184,8 +187,20 @@ export const priorities: Record<Priority, string> = {
   URGENT: "Urgent",
 };
 const errors: Record<string, string> = {
+  utility_meter_not_found: "This meter was not found.",
+  utility_reading_not_found: "This reading was not found for the selected meter.",
+  utility_meter_inactive: "This meter is inactive. Ask a coordinator to reactivate it before recording readings.",
+  reading_in_future: "Reading time cannot be in the future. Check the date and department timezone.",
+  reading_already_recorded: "A reading already exists for this meter and time. Generators allow one reading per hour; use Correct to amend it.",
+  water_reading_out_of_order: "A cumulative water reading must fit between the previous and next readings. Check the value and date. Register a new meter log after a reset or replacement.",
+  default_technician_unavailable: "Choose an active technician for the maintenance plan, or leave it unassigned.",
+  tool_id_conflict: "These tool IDs would conflict with existing IDs. Choose another category code; no changes were saved.",
+  tool_id_number_missing: "A legacy tool ID has no trailing number to preserve. Ask the server operator to correct it before changing this category code; no changes were saved.",
+  tool_category_required: "Choose a registered tool category.",
+  tool_category_inactive: "This category is inactive. Choose an active category.",
+  tool_category_not_found: "This tool category was not found.",
   recent_admin_signin_required:
-    "For this action, sign in with your administrator card again within the last 15 minutes.",
+    "For this action, sign in with your administrator account again using an SMS code within the last 15 minutes.",
   integration_key_unavailable:
     "The server encryption key is not ready. Contact the server operator.",
   integration_secret_unavailable:
@@ -285,7 +300,7 @@ const errors: Record<string, string> = {
   record_conflict:
     "This record conflicts with an existing entry. Refresh and try again.",
   authentication_required:
-    "Your session has ended. Please sign in with your card again.",
+    "Your session has ended. Please sign in again using an SMS code.",
   coordination_required:
     "Supervisor, manager or administrator access is required.",
   review_role_forbidden:
@@ -313,8 +328,6 @@ const errors: Record<string, string> = {
     "Check the entered fields, dates and required items, then try again.",
   rate_limited: "Too many requests. Please wait a minute and try again.",
   origin_rejected: "This request did not come from an authorized origin.",
-  complete_setup_first:
-    "Finish enrolling your card before opening the department workspace.",
 };
 export async function engineeringApi<T>(
   path: string,

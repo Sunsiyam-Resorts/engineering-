@@ -59,14 +59,6 @@ function Profile() {
               >
                 <Icon name="edit" className="h-4 w-4" />Edit account
               </button>
-              {staff.active && (
-                <Link
-                  className="primary-button"
-                  to={`/credentials?userId=${staff.id}`}
-                >
-                  <Icon name="card" className="h-4 w-4" />Manage cards
-                </Link>
-              )}
             </div>
           </div>
           <Status {...action} />
@@ -79,7 +71,7 @@ function Profile() {
           )}
           <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[
-              ["Active cards", staff._count?.credentials ?? 0],
+              ["SMS login", staff.phoneNumber ? "Ready" : "Needs number"],
               ["Open assigned jobs", staff._count?.assignedWorkOrders ?? 0],
               ["Tools still held", staff._count?.toolHoldings ?? 0],
               ["Active sessions", staff.activeSessions],
@@ -100,6 +92,7 @@ function Profile() {
                   ["Username", staff.username],
                   ["Staff number", staff.staffNumber || "Not set"],
                   ["Email", staff.email || "Not set"],
+                  ["Login mobile", staff.phoneNumber || "Not set — SMS login unavailable"],
                   ["Role", roleLabel(staff.role)],
                   ["Created", timestampLabel(staff.createdAt, staff.timeZone)],
                   ["Updated", timestampLabel(staff.updatedAt, staff.timeZone)],
@@ -124,51 +117,6 @@ function Profile() {
                   End all sessions
                 </button>
                 <Link className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-teal-800 hover:underline" to="/administration/notifications?channel=whatsapp"><Icon name="message" className="h-4 w-4" />Manage WhatsApp contacts</Link>
-              </div>
-            </section>
-            <section className="panel">
-              <div className="panel-heading">
-                <div>
-                  <h2>Registered cards</h2>
-                  <p>Up to 100 recent cards. Revoked cards stay in history.</p>
-                </div>
-              </div>
-              <ul className="divide-y divide-slate-100">
-                {staff.credentials.map((card) => (
-                  <li className="p-6" key={card.id}>
-                    <div className="flex flex-wrap justify-between gap-3">
-                      <p className="font-semibold">{card.label}</p>
-                      <span className="text-sm text-slate-500">
-                        {card.revokedAt
-                          ? "Revoked"
-                          : staff.active
-                            ? "Active"
-                            : "Account inactive"}
-                      </span>
-                    </div>
-                    <p className="mt-2 text-sm text-slate-500">
-                      {card.kind === "CARD_NUMBER_TEST"
-                        ? "Reader card"
-                        : "FIDO2 card"}{" "}
-                      · Registered{" "}
-                      {timestampLabel(card.createdAt, staff.timeZone)}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-              {!staff.credentials.length && (
-                <p className="p-6 text-sm text-slate-500">
-                  No card enrolled yet. Enroll a card before this staff member
-                  can sign in.
-                </p>
-              )}
-              <div className="border-t border-slate-100 p-6">
-                <Link
-                  className="secondary-button"
-                  to={`/credentials?userId=${staff.id}`}
-                >
-                  Open card management
-                </Link>
               </div>
             </section>
             <section className="panel">
@@ -280,7 +228,7 @@ function Profile() {
               <p className="text-sm text-slate-600">
                 Sign {staff.fullName || staff.username} out of every current
                 session. This includes your current session if you selected your
-                own account. Their active cards remain usable.
+                own account. They can sign in again with a new SMS code.
               </p>
               <Status {...action} />
               <div className="mt-6 flex justify-end gap-3">

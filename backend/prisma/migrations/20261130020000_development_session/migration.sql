@@ -1,0 +1,1 @@
+ALTER TABLE "Session" ADD COLUMN "development" BOOLEAN NOT NULL DEFAULT false;

@@ -89,10 +89,11 @@ export default function Tools() {
           <p>Track tool availability, handovers and returns.</p>
         </div>
         {admin && (
+          <div className="flex flex-wrap gap-3"><Link className="secondary-button" to="/administration/tool-categories">Manage categories</Link>
           <button className="primary-button" onClick={() => setCreate(true)}>
             <Icon name="plus" />
             Register tool
-          </button>
+          </button></div>
         )}
       </div>
       {data && (

@@ -5,6 +5,7 @@ import { AuthError } from "../auth/errors.js";
 import { EngineeringService } from "../engineering/engineering.service.js";
 import { dateValue } from "../engineering/engineering.schemas.js";
 import type {
+  CategoryUpdate,
   ToolBody,
   ToolUpdate,
   IssueBody,
@@ -36,6 +37,54 @@ export class ToolsService {
     if (fresh.user.role !== "ADMIN")
       throw new AuthError(403, "administrator_required");
     return fresh;
+  }
+  async categories() {
+    return { categories: await this.auth.db.toolCategory.findMany({
+      select: { id:true, name:true, code:true, active:true, updatedAt:true, _count:{select:{tools:true}} },
+      orderBy: { name: "asc" },
+    }) };
+  }
+  async createCategory(actor: AuthSession, body: {name:string;code:string}, ip:string) {
+    return this.auth.db.$transaction(async tx => {
+      const fresh = await this.admin(tx, actor);
+      const category = await tx.toolCategory.create({data:body});
+      await this.engineering.log(tx,fresh,"tool_category_created","tool_category",category.id,ip,`${category.code}: ${category.name}`);
+      return category;
+    });
+  }
+  async updateCategory(actor: AuthSession, id:string, body:CategoryUpdate, ip:string) {
+    return this.auth.db.$transaction(async tx => {
+      const fresh = await this.admin(tx,actor);
+      await tx.$queryRaw`SELECT id FROM "ToolCategory" WHERE id = ${id}::uuid FOR UPDATE`;
+      const category = await tx.toolCategory.findUnique({where:{id}});
+      if (!category) throw new AuthError(404,"tool_category_not_found");
+      if (category.updatedAt.toISOString() !== body.expectedUpdatedAt) throw new AuthError(409,"record_changed");
+      const {expectedUpdatedAt: _version, ...data} = body;
+      const updated = await tx.toolCategory.update({where:{id},data});
+      if (updated.code !== category.code) {
+        // Preserve the numeric suffix and the UUID used by custody/job history.
+        await tx.$queryRaw`SELECT id FROM "Tool" WHERE "categoryId" = ${id}::uuid ORDER BY id FOR UPDATE`;
+        const tools = await tx.tool.findMany({where:{categoryId:id},select:{id:true,assetTag:true}});
+        const changes = tools.map(tool => {
+          const suffix = tool.assetTag.match(/(\d+)$/)?.[1];
+          if (!suffix) throw new AuthError(409,"tool_id_number_missing");
+          return {id:tool.id, before:tool.assetTag, assetTag:`${updated.code}-${suffix}`};
+        });
+        const tags = changes.map(tool => tool.assetTag);
+        if (new Set(tags).size !== tags.length || await tx.tool.findFirst({
+          where:{categoryId:{not:id},assetTag:{in:tags}},select:{id:true},
+        })) throw new AuthError(409,"tool_id_conflict");
+        for (const tool of changes) {
+          await tx.tool.update({where:{id:tool.id},data:{assetTag:tool.assetTag,category:updated.name}});
+          await this.engineering.log(tx,fresh,"tool_id_updated","tool",tool.id,ip,`${tool.before} -> ${tool.assetTag}`);
+        }
+      } else if (updated.name !== category.name) {
+        await tx.tool.updateMany({where:{categoryId:id},data:{category:updated.name}});
+      }
+      await this.engineering.log(tx,fresh,"tool_category_updated","tool_category",id,ip,
+        `${category.name}/${category.code}/${category.active} -> ${updated.name}/${updated.code}/${updated.active}`);
+      return updated;
+    });
   }
   async list(query: ToolsQuery, actor: AuthSession) {
     const today = this.engineering.today;
@@ -174,7 +223,18 @@ export class ToolsService {
     try {
       return await this.auth.db.$transaction(async (tx) => {
         const fresh = await this.admin(tx, actor);
-        const tool = await tx.tool.create({ data: body });
+        const { categoryId, ...data } = body;
+        let category = await tx.toolCategory.update({ where: { id: categoryId }, data: { lastNumber: { increment: 1 } } }).catch((error: {code?:string}) => {
+          if (error.code === "P2025") throw new AuthError(400, "tool_category_required");
+          throw error;
+        });
+        if (!category.active) throw new AuthError(409, "tool_category_inactive");
+        let assetTag = `${category.code}-${String(category.lastNumber).padStart(3, "0")}`;
+        while (await tx.tool.findUnique({ where: { assetTag } })) {
+          category = await tx.toolCategory.update({ where: { id: categoryId }, data: { lastNumber: { increment: 1 } } });
+          assetTag = `${category.code}-${String(category.lastNumber).padStart(3, "0")}`;
+        }
+        const tool = await tx.tool.create({ data: { ...data, categoryId, category: category.name, assetTag } });
         await this.engineering.log(
           tx,
           fresh,

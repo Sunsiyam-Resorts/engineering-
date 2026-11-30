@@ -1,3 +1,4 @@
+import { scheduledReminderIsCurrent } from "../scheduler/reminder-validity.js";
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { TelegramError, type TelegramMessage } from "./telegram.provider.js";
@@ -45,6 +46,7 @@ export class TelegramWorker {
             include: {
               recipient: { include: { telegramContact: true } },
               workOrder: true,
+              meter: true,
             },
           },
         },
@@ -59,6 +61,7 @@ export class TelegramWorker {
     };
     if (
       !(await this.isCurrent()) ||
+      !(await scheduledReminderIsCurrent(this.db, job.notification)) ||
       !job.notification.recipient.active ||
       !contact?.optedIn ||
       contact.chatId !== job.destination ||
@@ -78,12 +81,14 @@ export class TelegramWorker {
     }
     try {
       const order = job.notification.workOrder;
+      const meter=job.notification.meter;
+      if(!order && !meter) throw new Error("Notification target missing");
       const providerMessageId = await this.send({
         to: job.destination,
-        workNumber: "WO-" + String(order.number).padStart(4, "0"),
-        title: order.title,
+        workNumber: order ? "WO-" + String(order.number).padStart(4, "0") : meter!.code,
+        title: order?.title ?? meter!.name,
         message: job.notification.message,
-        link: `${this.origin}/work-orders/${order.id}`,
+        link: order ? `${this.origin}/work-orders/${order.id}` : `${this.origin}/utilities?meter=${meter!.id}`,
       });
       await this.db.telegramDelivery.updateMany({
         where,

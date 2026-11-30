@@ -1,4 +1,5 @@
-import { cardNumberLoginEnabled } from "../config.js";
+import { maintenanceOrderData } from "../scheduler/maintenance-order.js";
+import { developmentLoginEnabled } from "../config.js";
 import {
   canCoordinate,
   canReviewStage,
@@ -44,31 +45,21 @@ export class EngineeringService {
     return todayValue(this.auth.config.OPERATIONS_TIME_ZONE);
   }
   async writeSession(tx: Prisma.TransactionClient, actor: AuthSession) {
-    // Serialize mutation authority against logout, account changes, and card revocation.
+    // Serialize mutation authority against logout and account changes.
     await tx.$queryRaw`SELECT "tokenHash" FROM "Session" WHERE "tokenHash" = ${actor.tokenHash} FOR UPDATE`;
     // Non-key updates serialize authority changes without blocking foreign-key references to staff in concurrent task creation.
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.userId}::uuid FOR NO KEY UPDATE`;
-    if (actor.credentialId)
-      await tx.$queryRaw`SELECT id FROM "Credential" WHERE id = ${actor.credentialId} FOR UPDATE`;
     const fresh = await tx.session.findUnique({
       where: { tokenHash: actor.tokenHash },
-      include: { user: true, credential: true },
+      include: { user: true },
     });
     if (
       !fresh ||
       fresh.expiresAt <= new Date() ||
       !fresh.user.active ||
+      (fresh.development && !developmentLoginEnabled(this.auth.config)) ||
       (fresh.user.sessionsRevokedAt !== null &&
-        fresh.createdAt <= fresh.user.sessionsRevokedAt) ||
-      !fresh.credential ||
-      fresh.credential.revokedAt
-    )
-      throw new AuthError(401, "authentication_required");
-    if (fresh.bootstrap) throw new AuthError(403, "complete_setup_first");
-    if (
-      fresh.credential.kind !== "WEBAUTHN" &&
-      (!cardNumberLoginEnabled(this.auth.config) ||
-        fresh.credential.kind !== "CARD_NUMBER_TEST")
+        fresh.createdAt <= fresh.user.sessionsRevokedAt)
     )
       throw new AuthError(401, "authentication_required");
     return fresh;
@@ -955,6 +946,7 @@ export class EngineeringService {
                 waitingReason: "",
                 blockedReason: null,
                 blockedFollowUpAt: null,
+                blockedReminderSentOn: null,
                 blockedOwner: { disconnect: true },
               }
             : {}),
@@ -1214,9 +1206,16 @@ export class EngineeringService {
     });
     return this.getWork(id);
   }
+  async defaultTechnician(tx: Prisma.TransactionClient, id: string | null | undefined) {
+    if (!id) return null;
+    if (!await tx.user.findFirst({where:{id,active:true,role:"TECHNICIAN"}}))
+      throw new AuthError(400,"default_technician_unavailable");
+    return id;
+  }
   listPlans() {
     return this.auth.db.maintenancePlan.findMany({
       include: {
+        defaultTechnician: {select:person},
         items: { orderBy: { position: "asc" } },
         workOrders: {
           where: { status: { in: [...activeStatuses] } },
@@ -1233,11 +1232,12 @@ export class EngineeringService {
       const fresh = await this.writeSession(tx, actor);
       if (!canCoordinate(fresh.user.role))
         throw new AuthError(403, "coordination_required");
-      const { items, nextDueAt, assetId, managerId, ...rest } = body;
+      const { items, nextDueAt, assetId, managerId, defaultTechnicianId, ...rest } = body;
       const plan = await tx.maintenancePlan.create({
         data: {
           ...rest,
           managerId: await this.manager(tx, fresh, managerId),
+          defaultTechnicianId: await this.defaultTechnician(tx,defaultTechnicianId),
           assetId: await this.validAsset(tx, assetId),
           nextDueAt: dateValue(nextDueAt),
           items: {
@@ -1281,6 +1281,7 @@ export class EngineeringService {
         nextDueAt,
         assetId,
         managerId,
+        defaultTechnicianId,
         expectedUpdatedAt: _version,
         ...rest
       } = body;
@@ -1289,6 +1290,7 @@ export class EngineeringService {
         where: { id },
         data: {
           ...rest,
+          ...(defaultTechnicianId !== undefined ? {defaultTechnicianId:await this.defaultTechnician(tx,defaultTechnicianId)} : {}),
           ...(managerId !== undefined
             ? { managerId: await this.manager(tx, fresh, managerId) }
             : {}),
@@ -1338,6 +1340,7 @@ export class EngineeringService {
       const plan = await tx.maintenancePlan.findUnique({
         where: { id },
         include: {
+          defaultTechnician:true,
           items: { orderBy: { position: "asc" } },
           workOrders: {
             where: { status: { in: [...activeStatuses] } },
@@ -1353,33 +1356,12 @@ export class EngineeringService {
         tx,
         fresh,
         assignedToId,
-        fresh.userId,
+        canCoordinate(fresh.user.role) && plan.defaultTechnicianId
+          ? (plan.defaultTechnician?.active && plan.defaultTechnician.role === "TECHNICIAN" ? plan.defaultTechnicianId : null)
+          : fresh.userId,
       );
       const order = await tx.workOrder.create({
-        data: {
-          title: plan.title,
-          asset: plan.asset,
-          managerId: plan.managerId,
-          assetId: await this.validAsset(tx, plan.assetId),
-          approvalRequired: true,
-          description: plan.description,
-          priority: "NORMAL",
-          dueAt: plan.nextDueAt,
-          planId: plan.id,
-          assignedToId: assigned,
-          createdById: fresh.userId,
-          items: {
-            create: plan.items.map(
-              ({ label, required, position, readingUnit, section }) => ({
-                label,
-                readingUnit,
-                section,
-                required,
-                position,
-              }),
-            ),
-          },
-        },
+        data: maintenanceOrderData({...plan, assetId: await this.validAsset(tx, plan.assetId)}, fresh.userId, assigned),
         include: summary,
       });
       await this.log(

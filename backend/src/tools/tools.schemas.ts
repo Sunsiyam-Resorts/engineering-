@@ -3,15 +3,8 @@ export const serviceStatus = z.enum(["ACTIVE", "MAINTENANCE", "RETIRED"]);
 const name = z.string().trim().min(1).max(160);
 export const toolBody = z
   .object({
-    assetTag: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .min(1)
-      .max(40)
-      .regex(/^[A-Z0-9][A-Z0-9._/\-]*$/),
     name,
-    category: z.string().trim().max(80).default(""),
+    categoryId: z.uuid(),
     serialNumber: z.string().trim().max(120).default(""),
     description: z.string().trim().max(2000).default(""),
     serviceStatus: serviceStatus.default("ACTIVE"),
@@ -20,7 +13,6 @@ export const toolBody = z
 export const toolUpdate = z
   .object({
     name: name.optional(),
-    category: z.string().trim().max(80).optional(),
     serialNumber: z.string().trim().max(120).optional(),
     description: z.string().trim().max(2000).optional(),
     serviceStatus: serviceStatus.optional(),
@@ -69,3 +61,13 @@ export type IssueBody = z.infer<typeof issueBody>;
 export type ReturnBody = z.infer<typeof returnBody>;
 export type ToolsQuery = z.infer<typeof toolsQuery>;
 export type PageQuery = z.infer<typeof pageQuery>;
+
+export const categoryBody = z.object({
+  name: z.string().trim().min(1).max(80),
+  code: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,7}$/),
+}).strict();
+export const categoryUpdate = categoryBody.partial().extend({
+  active: z.boolean().optional(),
+  expectedUpdatedAt: z.iso.datetime(),
+}).strict().refine(value => value.name !== undefined || value.code !== undefined || value.active !== undefined);
+export type CategoryUpdate = z.infer<typeof categoryUpdate>;

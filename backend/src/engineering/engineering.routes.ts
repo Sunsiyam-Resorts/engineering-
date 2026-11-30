@@ -1,3 +1,5 @@
+import { readingsRoutes } from "../readings/readings.routes.js";
+import { schedulerSettingsRoutes } from "../scheduler/settings.routes.js";
 import {telegramAdminRoutes} from "../integrations/telegram-admin.routes.js";
 import { staffRoutes } from "../staff/staff.routes.js";
 import { attentionRoutes } from "./attention.routes.js";
@@ -31,8 +33,6 @@ export function engineeringRoutes(auth: AuthService) {
   router.use(authenticate(auth.sessions, auth.config));
   router.use(async (req, res, next) => {
     if (!req.authSession) throw new AuthError(401, "authentication_required");
-    if (req.authSession.bootstrap)
-      throw new AuthError(403, "complete_setup_first");
     if (
       (await auth.store.hit("engineering:" + req.authSession.userId, 60)) > 180
     ) {
@@ -41,6 +41,8 @@ export function engineeringRoutes(auth: AuthService) {
     }
     next();
   });
+  router.use("/utilities",readingsRoutes(auth));
+  router.use("/scheduler-settings",schedulerSettingsRoutes(auth));
   router.use("/work-orders/:id/photos", photosRoutes(auth));
   router.use("/administration/telegram",telegramAdminRoutes(auth));
   router.use("/staff", staffRoutes(auth));
@@ -187,6 +189,7 @@ export function engineeringRoutes(auth: AuthService) {
   router.get("/maintenance-plans", async (_req, res) =>
     res.json({
       plans: await service.listPlans(),
+      scheduler: await auth.db.schedulerState.findUnique({where:{id:"operations"}}),
       today: service.today.toISOString().slice(0, 10),
       timeZone: auth.config.OPERATIONS_TIME_ZONE,
     }),

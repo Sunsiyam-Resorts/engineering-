@@ -1,4 +1,3 @@
-import { cardNumberLoginEnabled } from "../config.js";
 import type { AuthService } from "../auth/auth.service.js";
 import type { AuthSession } from "../sessions/session.service.js";
 import {
@@ -6,7 +5,6 @@ import {
   activeStatuses,
 } from "../engineering/engineering.service.js";
 import { AuthError } from "../auth/errors.js";
-import { opaqueToken } from "../auth/challenges.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import type { StaffCreate, StaffUpdate, staffQuery } from "./staff.schemas.js";
 import type { z } from "zod";
@@ -18,13 +16,13 @@ const fields = {
   jobTitle: true,
   department: true,
   email: true,
+  phoneNumber: true,
   role: true,
   active: true,
   createdAt: true,
   updatedAt: true,
 } as const;
 const counts = {
-  credentials: { where: { revokedAt: null } },
   assignedWorkOrders: { where: { status: { in: [...activeStatuses] } } },
   toolHoldings: { where: { returnedAt: null } },
 } satisfies Prisma.UserCountOutputTypeSelect;
@@ -94,18 +92,6 @@ export class StaffService {
                 managedPlans: { where: { active: true } },
               },
             },
-            credentials: {
-              select: {
-                id: true,
-                label: true,
-                kind: true,
-                createdAt: true,
-                lastUsedAt: true,
-                revokedAt: true,
-              },
-              orderBy: { createdAt: "desc" },
-              take: 100,
-            },
             assignedWorkOrders: {
               where: { status: { in: [...activeStatuses] } },
               select: { id: true, number: true, title: true, status: true },
@@ -130,19 +116,10 @@ export class StaffService {
         const activeSessions = await tx.session.count({
           where: {
             userId: id,
-            bootstrap: false,
             expiresAt: { gt: new Date() },
             ...(sessionsRevokedAt
               ? { createdAt: { gt: sessionsRevokedAt } }
               : {}),
-            credential: {
-              revokedAt: null,
-              kind: {
-                in: cardNumberLoginEnabled(this.auth.config)
-                  ? ["WEBAUTHN", "CARD_NUMBER_TEST"]
-                  : ["WEBAUTHN"],
-              },
-            },
           },
         });
         return {
@@ -170,13 +147,8 @@ export class StaffService {
       const fresh = await this.administrator(tx, actor);
       if (await tx.user.findUnique({ where: { username: body.username } }))
         throw new AuthError(409, "username_taken");
-      if (
-        body.staffNumber &&
-        (await tx.user.findUnique({ where: { staffNumber: body.staffNumber } }))
-      )
-        throw new AuthError(409, "staff_number_taken");
       const user = await tx.user.create({
-        data: { ...body, webauthnHandle: opaqueToken() },
+        data: body,
         select: fields,
       });
       await this.engineering.log(
@@ -208,16 +180,11 @@ export class StaffService {
         (await tx.user.count({ where: { active: true, role: "ADMIN" } })) <= 1
       )
         throw new AuthError(409, "last_administrator");
-      if (
-        body.staffNumber &&
-        (await tx.user.findFirst({
-          where: { staffNumber: body.staffNumber, id: { not: id } },
-        }))
-      )
-        throw new AuthError(409, "staff_number_taken");
       const { expectedUpdatedAt: _, ...data } = body;
       const accessChanged =
-        existing.role !== body.role || existing.active !== body.active;
+        existing.role !== body.role || existing.active !== body.active || existing.phoneNumber !== body.phoneNumber;
+      if (existing.phoneNumber !== body.phoneNumber && id === fresh.userId && !body.phoneNumber)
+        throw new AuthError(409, "self_phone_required");
       const user = await tx.user.update({
         where: { id },
         data: {

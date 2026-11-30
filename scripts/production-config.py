@@ -31,11 +31,12 @@ def validate(env):
     if (origin.scheme != 'https' or not origin.hostname or origin.username or
             origin.password or origin.path or origin.query or origin.fragment):
         raise ValueError('APP_ORIGIN must be an exact HTTPS origin without a trailing slash')
-    if env.get('RP_ID') != origin.hostname:
-        raise ValueError('RP_ID must match the deployment hostname')
-    for name in ('CARD_NUMBER_KEY', 'INTEGRATION_ENCRYPTION_KEY'):
+    for name in ('INTEGRATION_ENCRYPTION_KEY',):
         if not re.fullmatch(r'[a-fA-F0-9]{64}', env.get(name, '')):
             raise ValueError(name + ' must contain 64 hex characters')
+    for name in ('MSGOWL_ACCESS_KEY', 'MSGOWL_SENDER_ID'):
+        if not env.get(name) or env[name].startswith('REPLACE_'):
+            raise ValueError(name + ' is required')
     cidr = ipaddress.ip_network(env.get('TRUSTED_PROXY_CIDR', ''), strict=True)
     if cidr.prefixlen == 0 or cidr.is_multicast or cidr.is_unspecified:
         raise ValueError('Trust only the actual reverse proxy IP or subnet')
@@ -59,7 +60,6 @@ def validate(env):
 
 def prepare(args):
     source = read_env(args.source)
-    card_key = source.get('CARD_NUMBER_KEY') or source.get('CARD_NUMBER_TEST_KEY', '')
     integration_key = source.get('INTEGRATION_ENCRYPTION_KEY', '')
     integration_file = args.source.parent / '.env.integration'
     if not integration_key and integration_file.is_file():
@@ -71,10 +71,11 @@ def prepare(args):
     env = read_env(ROOT / 'deploy/production.env.example')
     origin = urlsplit(args.origin)
     password = secrets.token_hex(32)
-    env.update(APP_ORIGIN=args.origin, RP_ID=origin.hostname or '',
+    env.update(APP_ORIGIN=args.origin,
                TRUSTED_PROXY_CIDR=args.proxy_cidr, BIND_IP=args.bind_ip,
                PUBLIC_PORT=str(args.port), RELEASE_TAG=args.release_tag,
-               CARD_NUMBER_KEY=card_key, INTEGRATION_ENCRYPTION_KEY=integration_key,
+               MSGOWL_ACCESS_KEY=source.get('MSGOWL_ACCESS_KEY', ''),
+               MSGOWL_SENDER_ID=source.get('MSGOWL_SENDER_ID', ''), INTEGRATION_ENCRYPTION_KEY=integration_key,
                POSTGRES_PASSWORD=secrets.token_hex(32), APP_DATABASE_PASSWORD=password,
                DATABASE_URL='postgresql://nfc:' + password + '@postgres:5432/nfc_auth')
     validate(env)
@@ -83,7 +84,7 @@ def prepare(args):
     with os.fdopen(descriptor, 'w') as output:
         output.write('# Private production configuration. Never commit or paste in chat.\n')
         output.write(''.join(name + '=' + value + '\n' for name, value in env.items()))
-    print('Prepared private production environment; original card and integration keys retained.')
+    print('Prepared private production environment; MSGOwl configured and original integration key retained.')
 
 
 def main():
@@ -107,11 +108,6 @@ def main():
             validate(prepared)
             if args.file.stat().st_mode & 0o077:
                 raise ValueError('Environment file must have mode 600')
-            if args.source.is_file():
-                source = read_env(args.source)
-                original = source.get('CARD_NUMBER_KEY') or source.get('CARD_NUMBER_TEST_KEY')
-                if original and original != read_env(args.file).get('CARD_NUMBER_KEY'):
-                    raise ValueError('Production card key differs from the existing enrollment key')
             print('Production settings valid; no secret values displayed. Verify proxy reachability on the host.')
     except (ValueError, OSError, OverflowError):
         # Avoid exception text that could include credential-bearing URLs or file contents.

@@ -16,16 +16,8 @@ export async function notifyWork(
   kind: string,
   message: string,
   extraRecipients: string[] = [],
+  followUpDate?: Date,
 ) {
-  const whatsappEnabled =
-    typeof channels === "boolean" ? channels : channels.whatsapp;
-  const configuredTelegram = await tx.messagingIntegration.findUnique({
-    where: { id: "telegram" },
-    select: { enabled: true },
-  });
-  const telegramEnabled =
-    configuredTelegram?.enabled ??
-    (typeof channels === "boolean" ? false : channels.telegram);
   const managers = await tx.user.findMany({
     where: {
       active: true,
@@ -58,6 +50,19 @@ export async function notifyWork(
       ...extraRecipients,
     ]),
   ];
+  return notifyRecipients(tx,channels,actorId,ids,{workOrderId:order.id,followUpDate},kind,message);
+}
+
+export async function notifyRecipients(tx:Prisma.TransactionClient,channels:boolean|{whatsapp:boolean;telegram:boolean},actorId:string,ids:string[],target:Pick<Prisma.NotificationUncheckedCreateInput,"workOrderId"|"meterId"|"followUpDate"|"meterPeriodStart"|"meterPeriodEnd"|"meterScheduleVersion">,kind:string,message:string){
+  const whatsappEnabled =
+    typeof channels === "boolean" ? channels : channels.whatsapp;
+  const configuredTelegram = await tx.messagingIntegration.findUnique({
+    where: { id: "telegram" },
+    select: { enabled: true },
+  });
+  const telegramEnabled =
+    configuredTelegram?.enabled ??
+    (typeof channels === "boolean" ? false : channels.telegram);
   const recipients = await tx.user.findMany({
     where: { id: { in: ids }, active: true },
     select: { id: true, whatsappContact: true, telegramContact: true },
@@ -66,9 +71,9 @@ export async function notifyWork(
     const contact = recipient.whatsappContact;
     await tx.notification.create({
       data: {
+        ...target,
         recipientId: recipient.id,
         actorId,
-        workOrderId: order.id,
         kind,
         message,
         ...(recipient.telegramContact?.optedIn

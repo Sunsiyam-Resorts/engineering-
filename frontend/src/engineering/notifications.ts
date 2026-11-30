@@ -12,7 +12,8 @@ export type Inbox = {
       number: number;
       title: string;
       status: WorkStatus;
-    };
+    }|null;
+    meter:{id:string;code:string;name:string}|null;
     telegram?: {
       status: string;
       attempts: number;

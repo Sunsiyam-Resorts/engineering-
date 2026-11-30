@@ -1,4 +1,4 @@
-// Keep account/card administration separate from operational coordination.
+// Keep account administration separate from operational coordination.
 export const coordinatorRoles = ["ADMIN", "SUPERVISOR", "MANAGER"] as const;
 export const managerRoles = ["ADMIN", "MANAGER"] as const;
 export const canCoordinate = (role: string | undefined) =>

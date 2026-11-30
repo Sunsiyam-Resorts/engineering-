@@ -42,7 +42,7 @@ export function AssetQR({
         )}
         <p className="break-all text-sm text-slate-500">{url}</p>
         <p className="mt-3 text-sm">
-          Scan to open this asset. Staff card sign-in is still required.
+          Scan to open this asset. Staff SMS sign-in is still required.
         </p>
       </div>
       {error && <p role="alert">{error}</p>}

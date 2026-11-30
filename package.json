@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "npm run build --workspaces",
-    "test": "npm test -w backend",
+    "test": "npm test -w backend && npm test -w frontend",
     "dev:backend": "npm run dev -w backend",
     "dev:frontend": "npm run dev -w frontend",
     "db:generate": "npm run db:generate -w backend",

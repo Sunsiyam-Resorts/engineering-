@@ -1,6 +1,6 @@
 # Docker deployment behind an external reverse proxy
 
-This runbook deploys the engineering workspace with the existing number-output cards and reader. It uses PostgreSQL 18, Redis 8, a Node API, an optional notification worker and an Nginx origin server. The origin publishes **HTTP on the host IP and port 8080**. Your external reverse proxy terminates public HTTPS and forwards requests to the origin over HTTP. No TLS certificate is required on the Docker server. PostgreSQL, Redis and the API have no published host ports.
+This runbook deploys the engineering workspace with SMS-only login through MSGOwl. It uses PostgreSQL 18, Redis 8, a Node API, an optional notification worker and an Nginx origin server. The origin publishes **HTTP on the host IP and port 8080**. Your external reverse proxy terminates public HTTPS and forwards requests to the origin over HTTP. No TLS certificate is required on the Docker server. PostgreSQL, Redis and the API have no published host ports.
 
 The deployment files are prepared. No public server, DNS record, certificate or firewall was changed here. Container startup and proxy acceptance still need verification on the target Linux host; see [pre-production results](PREPRODUCTION.md).
 
@@ -27,25 +27,23 @@ Choose the public hostname, origin host IP, origin port, and **actual source IP/
 
 The supplied Nginx origin also rejects application requests from other source addresses. Never set `TRUSTED_PROXY_CIDR=0.0.0.0/0` or trust a shared NAT gateway without verifying its effects. On the production host, confirm that Docker preserves the external proxy source address. An untrusted request with forged forwarding headers must still be rejected. The only public diagnostic exception is `/healthz`, which returns a fixed `ok` and does not query application data.
 
-## Preserve existing cards and configuration
+## Configure SMS login and preserve integration settings
 
-Existing enrollments require **both the existing database credential records and the exact original HMAC key**. Copying only the key or only the database does not preserve access. Never generate a replacement `CARD_NUMBER_KEY` for this migration. Existing physical cards stay unchanged. WebAuthn credentials remain bound to their original RP ID; credentials enrolled for localhost require separate enrollment on a new production RP ID. This does not affect static number-output cards. The internal `CARD_NUMBER_TEST` database kind is retained for compatibility; production uses the separate `ENABLE_CARD_NUMBER_LOGIN` setting, forced on by Compose, while the development test flag is forced off.
+Back up the existing database before applying the SMS migration. It deletes legacy card credentials and sessions while preserving staff and work records. Keep the current integration encryption key so saved Telegram settings remain readable.
 
-Preserve `INTEGRATION_ENCRYPTION_KEY` as well. In the current development installation it is held in the ignored `backend/.env.integration` file. Replacing it prevents decryption of saved Telegram settings. Keep both keys in a protected backup separate from the database. Never place private configuration, certificates, database dumps or keys in a ticket or chat. The Docker build context excludes these files.
-
-Prepare the private environment **on the trusted machine that holds the current keys**. Replace the sample hostname and proxy address before running:
+Configure `MSGOWL_ACCESS_KEY` (REST API, message.write scope) and `MSGOWL_SENDER_ID` (approved sender) privately in `backend/.env`, then prepare the production environment:
 
 ```sh
 python3 scripts/production-config.py prepare \
   --origin https://engineering.example.com \
   --proxy-cidr 203.0.113.10/32 \
   --port 8080 \
-  --release-tag release-20261129-1
+  --release-tag release-20261130-1
 ```
 
-This writes `deploy/production.env` with mode 600, retains the original keys, generates distinct database administrator/application passwords, and refuses to overwrite an existing file. Transfer this file privately to the deployment host. An alternative is filling `deploy/production.env.example` manually, then setting mode 600. The application receives its own database password; it does not receive the PostgreSQL administrator password. The application role owns its schema for migrations but cannot administer other databases or roles.
+This writes `deploy/production.env` with mode 600, preserves MSGOwl configuration and the integration key, generates distinct database passwords, and refuses to overwrite a file. Transfer it privately. Existing production environment files need the new MSGOwl settings; remove obsolete card/WebAuthn variables.
 
-Keep the generated database passwords stable for the volume's lifetime. Official PostgreSQL initialization scripts run only on an empty data directory; changing an environment value later does not rotate an existing database role's password.
+Keep database passwords stable for the volume lifetime. Initialization scripts run only for an empty data directory.
 
 ## External SSL termination
 
@@ -58,7 +56,7 @@ chmod 600 deploy/production.env
 python3 scripts/production-config.py check
 ```
 
-The checker verifies the public HTTPS origin, proxy CIDR, private database URL, key formats, environment permissions and preservation of the original card key when source configuration is available. It does not require origin TLS files, contact a host or print secrets. Legacy `ORIGIN_TLS_CERT_FILE` and `ORIGIN_TLS_KEY_FILE` settings may be removed from existing environment files; Compose no longer uses them.
+The checker verifies the public HTTPS origin, proxy CIDR, private database URL, key formats, environment permissions and MSGOwl settings. It does not require origin TLS files, contact a host or print secrets. Legacy `ORIGIN_TLS_CERT_FILE` and `ORIGIN_TLS_KEY_FILE` settings may be removed from existing environment files; Compose no longer uses them.
 
 ## Build and validate on the Docker host
 
@@ -99,21 +97,20 @@ dc exec -T postgres pg_restore --clean --if-exists --no-owner --no-acl \
 dc run --rm migrate
 ```
 
-Compare user, credential, work-order, tool, asset and audit counts with the source backup. Compare card IDs, credential owners, revocation flags and stored card digests through a private verification process; never paste digests in logs or reports. Verify the migration ledger and existing assignments. Preserve revoked cards so they cannot be resurrected. For a genuinely empty installation, skip restore and run migrations, then use operator setup.
+Compare staff, work-order, tool, asset and audit counts with the source backup. The SMS migration intentionally removes Credential storage and existing sessions. Verify all migrations before startup.
 
-End inherited browser sessions and pending connection requests in the restored database before opening production. This preserves enrolled cards and all work records while requiring a fresh sign-in:
+Assign verified login numbers before opening traffic. The operator command targets an existing username and ends its current sessions:
 
 ```sh
-dc exec -T postgres psql -U nfc -d nfc_auth -v ON_ERROR_STOP=1 \
-  -c 'BEGIN; DELETE FROM "Session"; DELETE FROM "TelegramLink"; COMMIT;'
+dc run --rm api npm run operator -- set-phone <existing-admin-username> +9607XXXXXX
 ```
 
-Retaining the current records is explicitly requested for this rollout. Review the migrated staff directory for synthetic/test users before enabling internet traffic. Do not substitute a clean database unless you intend to re-enroll the cards.
+For a new installation use `create-admin <username> <phone>` instead. After the administrator signs in, assign remaining staff numbers in Staff → Edit account. Accounts without numbers cannot sign in. Notification contact numbers are not automatically trusted for login. Review synthetic/test accounts before opening traffic.
 
 ## Start the application and configure the external proxy
 
 ```sh
-dc up -d api web
+dc up -d api web scheduler
 dc ps
 dc logs --tail 100 api web migrate
 ```
@@ -136,12 +133,12 @@ Before changing public DNS or forwarding real staff traffic:
 - From the proxy host, fetch `http://ORIGIN_IP:8080` with the public Host header and `X-Forwarded-Proto: https`. Through the public hostname, `/api/health/ready` must return 200 and `ready: true`.
 - From an unrelated internet source, application requests to the origin IP/port must be blocked by the firewall or return 403, even with forged `X-Forwarded-Proto` and `X-Forwarded-For`. `/healthz` may return `ok` by design.
 - Confirm ports 3000, 5432 and 6379 are unreachable externally. Confirm application requests missing `X-Forwarded-Proto: https` are rejected.
-- Sign in with an existing administrator card and an existing staff card using the physical reader. Confirm leading zeroes survive and staff retain the correct roles. No re-enrollment should be required when both records and key are preserved.
-- Confirm `__Host-nfc_session` is Secure, HttpOnly, SameSite Strict and host-only. Try cross-origin mutations, unauthorized enrollment, role-restricted actions and a revoked/unknown card. Verify the 30-per-minute auth rate limit on a dedicated test source IP.
-- Test logout, revocation and fresh login with a dedicated spare card; do not revoke the sole administrator card. Test work-order changes and a photo upload on disposable records.
+- Sign in as administrator and staff using actual SMS codes delivered through the approved MSGOwl sender. Confirm leading-zero codes, roles, code expiry, resend cooldown and automatic logout after six hours.
+- Confirm `__Host-nfc_session` is Secure, HttpOnly, SameSite Strict and host-only. Try cross-origin mutations, removed legacy auth routes, role-restricted actions and invalid/expired codes. Verify the 30-per-minute auth rate limit on a dedicated test source IP.
+- Test logout, administrator session termination and fresh SMS login with a dedicated test account; keep local operator access available. Test work-order changes and a photo upload on disposable records.
 - Rehearse a database restore to another disposable volume, restart containers to verify persistence, and verify the database and Redis failure/readiness behavior.
 
-Static card numbers remain copyable and replayable. Public HTTPS, hashing and rate limits do not change that accepted access model. Revoke lost or copied cards immediately.
+SMS login depends on control of the registered phone. Verify ownership when assigning or changing numbers. Protect the local operator and provider credentials.
 
 ## Notifications
 
@@ -163,13 +160,13 @@ Create a checked logical backup using:
 sh scripts/production-db-backup.sh
 ```
 
-Schedule this using your server's scheduler, copy backups to protected off-host storage, and rehearse restoration. Retain the production environment, original card key, integration key, certificate renewal information and image digests through protected backups. Database dumps alone cannot recover encrypted integration settings or reproduce card hashes after key loss. The backup script verifies archive readability; only a restore rehearsal proves recoverability.
+Schedule this using your server's scheduler, copy backups to protected off-host storage, and rehearse restoration. Retain the production environment, MSGOwl credentials, integration key, certificate renewal information and image digests through protected backups. Database dumps alone cannot recover encrypted integration settings after key loss. The backup script verifies archive readability; only a restore rehearsal proves recoverability.
 
-Periodically delete expired sessions with `dc exec -T api npm run operator -- cleanup`. Monitor container health, PostgreSQL disk usage, Redis errors, authentication rejection rates, audit retention and certificate expiry. Redis is intentionally ephemeral: restarting it loses rate counters, setup tickets and pending WebAuthn challenges, while PostgreSQL sessions persist. Its no-eviction policy fails new transient operations rather than silently dropping rate-limit keys under memory pressure.
+Periodically delete expired sessions with `dc exec -T api npm run operator -- cleanup`. Monitor container health, PostgreSQL disk usage, Redis errors, authentication rejection rates, audit retention and certificate expiry. Redis is intentionally ephemeral: restarting it loses rate counters, login abuse counters, while PostgreSQL sessions persist. Its no-eviction policy fails new transient operations rather than silently dropping rate-limit keys under memory pressure.
 
 ## Updating and rollback
 
-Before updating, back up the database and private configuration and retain the previous images. Build and test a new unique `RELEASE_TAG`, apply migrations during maintenance, then recreate API/web. This Docker change adds no new database migration. Previously accumulated application migrations must still be applied.
+Before updating, back up the database and private configuration and retain the previous images. Build and test a new unique `RELEASE_TAG`, apply migrations during maintenance, then recreate API/web. This release requires migration `20261130010000_sms_login`; it removes legacy credentials and sessions. Rollback needs the matching pre-migration database backup. Previously accumulated application migrations must still be applied.
 
 If a release fails before new writes, stop API/web/worker and restore the previous image tag and private settings. Do not run a build when intending to reuse the old image. If the schema is incompatible, restore the matching database backup into a separate recovery volume and verify it before switching traffic. Restoring an old backup after new writes loses those writes; reconcile them explicitly. Never use `docker compose down -v` on a production stack; it deletes the persistent database volume.
 
@@ -195,7 +192,7 @@ dc exec -T web nginx -t
 dc ps
 ```
 
-Update your external proxy upstream to `http://ORIGIN_IP:8080`. Retain its public SSL certificate, proxy source restriction and forwarding headers. For this transport-only update, leave the database, card key and API settings intact. Do not restore the database again or remove its volume. This change has not been started on a live host by the preparation workflow.
+Update your external proxy upstream to `http://ORIGIN_IP:8080`. Retain its public SSL certificate, proxy source restriction and forwarding headers. For a transport-only update, leave the database and API settings intact; the SMS login migration is a separate schema change. Do not restore the database again or remove its volume. This change has not been started on a live host by the preparation workflow.
 
 ## Build cannot reach Debian HTTP repositories
 
@@ -213,3 +210,16 @@ Keep the existing private environment and database volume. A failed image build 
 The original lockfile omitted Linux optional packages for Rolldown, Tailwind Oxide, Lightning CSS and esbuild. The repaired lockfile includes platform packages without changing any existing package versions. Pull the current `main`, then run `dc build --pull` again. Keep the lockfile and your private production settings. Docker explicitly includes optional dependencies, validates Linux x64/arm64 lock entries, and imports native dependencies on the actual container platform before compilation. Changing the lockfile invalidates the dependency-install build layer, so clearing all Docker caches is not required.
 
 Validation included a clean Linux x64 targeted npm install with scripts disabled (package presence verified), native imports on the development host, the production application build and a dependency advisory check. Linux native execution and the complete container build remain subject to the staging server build.
+
+## Operations scheduler
+
+Apply migration 20261130040000_operations_scheduler before starting the new release. Start `dc up -d scheduler` alongside API/web; it is independent of the optional notifications profile and checks due plans/reminders every minute. The API is configured with RUN_SCHEDULER=false in Compose to avoid embedding another worker. Multiple workers remain safe through database deduplication.
+
+Department reminder time/frequency is configured in Preventive maintenance and read without restarting. BLOCKED_REMINDER_HOUR defaults to 9 in OPERATIONS_TIME_ZONE only until database settings are saved. Scheduler failures or a stale heartbeat appear on the maintenance page. Check scheduler logs and database connectivity. Start the optional notification worker separately when opted-in external delivery is intended; the scheduler itself writes durable inbox/outbox records and does not contact SMS/WhatsApp/Telegram providers directly.
+
+During maintenance, backup or restore stop API, scheduler and notification workers so no writes continue. Include scheduler in release updates, rollback, process supervision and health monitoring. Restore a schema-compatible backup with the matching release when rolling back.
+
+Apply migration 20261130050000_scheduler_options before deploying configurable reminder schedules and plan default technicians. The migration adds nullable plan assignments and an initially empty settings table; existing schedules retain their defaults until changed through the app.
+
+
+Missing utility-reading reminders require migration `20261130070000_missing_reading_reminders`. Upgrade the API, scheduler and optional messaging worker together: inbox notifications can now target a utility meter as well as a work order. Existing meter reminders remain disabled until a coordinator configures them under Generator & water. Times display in `OPERATIONS_TIME_ZONE`; reading intervals are elapsed hours. The existing scheduler handles these reminders every minute, with the same durable inbox/outbox and heartbeat. No additional scheduled service is required.

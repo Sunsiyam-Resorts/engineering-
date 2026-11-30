@@ -15,7 +15,7 @@ spec.loader.exec_module(config)
 class ProductionSettingsTests(unittest.TestCase):
     def setUp(self):
         self.env = config.read_env(config.ROOT / 'deploy/production.env.example')
-        self.env.update(CARD_NUMBER_KEY='ab' * 32,
+        self.env.update(MSGOWL_ACCESS_KEY='test-key', MSGOWL_SENDER_ID='Engineering',
                         INTEGRATION_ENCRYPTION_KEY='cd' * 32,
                         TRUSTED_PROXY_CIDR='203.0.113.10/32',
                         POSTGRES_PASSWORD='aa' * 32, APP_DATABASE_PASSWORD='ef' * 32,
@@ -41,11 +41,11 @@ class ProductionSettingsTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 config.validate(dict(self.env, DATABASE_URL=url))
 
-    def test_preserves_card_and_integration_keys_and_never_overwrites(self):
+    def test_preserves_sms_settings_and_integration_key_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / '.env'
-            source.write_text('CARD_NUMBER_TEST_KEY=' + 'ab' * 32 + '\n')
+            source.write_text('MSGOWL_ACCESS_KEY=test-key\nMSGOWL_SENDER_ID=Engineering\n')
             (root / '.env.integration').write_text('cd' * 32)
             destination = root / 'production.env'
             args = argparse.Namespace(source=source, file=destination,
@@ -54,7 +54,8 @@ class ProductionSettingsTests(unittest.TestCase):
             before = source.read_bytes()
             config.prepare(args)
             prepared = config.read_env(destination)
-            self.assertEqual(prepared['CARD_NUMBER_KEY'], 'ab' * 32)
+            self.assertEqual(prepared['MSGOWL_ACCESS_KEY'], 'test-key')
+            self.assertEqual(prepared['MSGOWL_SENDER_ID'], 'Engineering')
             self.assertEqual(prepared['INTEGRATION_ENCRYPTION_KEY'], 'cd' * 32)
             self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
             self.assertEqual(source.read_bytes(), before)
@@ -73,7 +74,7 @@ class ProductionSettingsTests(unittest.TestCase):
     def test_requires_existing_integration_key(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / '.env'
-            source.write_text('CARD_NUMBER_KEY=' + 'ab' * 32 + '\n')
+            source.write_text('MSGOWL_ACCESS_KEY=test-key\nMSGOWL_SENDER_ID=Engineering\n')
             with self.assertRaises(ValueError):
                 config.prepare(argparse.Namespace(source=source))
 

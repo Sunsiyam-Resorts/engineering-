@@ -24,6 +24,7 @@ export function PlanForm({
   const state = useCeremony();
   const team = useData<{ users: Person[] }>("/team");
   const [managerId, setManagerId] = useState(plan?.managerId ?? "");
+  const [defaultTechnicianId,setDefaultTechnicianId] = useState(plan?.defaultTechnicianId ?? "");
   const [title, setTitle] = useState(plan?.title ?? "");
   const [asset, setAsset] = useState(
     plan?.asset ??
@@ -46,12 +47,13 @@ export function PlanForm({
   const draft = useDraft(
     `plan:${plan?.id ?? assetContext?.id ?? "new"}`,
     plan?.updatedAt ?? "new",
-    { title, asset, assetId, managerId, description, interval, due, items },
+    { title, asset, assetId, managerId, defaultTechnicianId, description, interval, due, items },
     (value) => {
       setTitle(value.title);
       setAsset(value.asset);
       setAssetId(value.assetId);
       setManagerId(value.managerId);
+      setDefaultTechnicianId(value.defaultTechnicianId ?? "");
       setDescription(value.description);
       setInterval(value.interval);
       setDue(value.due);
@@ -70,6 +72,7 @@ export function PlanForm({
           asset,
           assetId: assetId || null,
           managerId: managerId || null,
+          defaultTechnicianId:defaultTechnicianId || null,
           description,
           ...(plan ? { expectedUpdatedAt: plan.updatedAt } : {}),
           intervalDays: interval,
@@ -190,6 +193,16 @@ export function PlanForm({
                 onChange={(event) => setDue(event.target.value)}
               />
             </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="planTechnician">Default technician for recurring work</label>
+            <select id="planTechnician" className="input" value={defaultTechnicianId} onChange={e=>setDefaultTechnicianId(e.target.value)}>
+              <option value="">Unassigned — coordinator will assign</option>
+              {plan?.defaultTechnicianId && !team.data?.users.some(u=>u.id===plan.defaultTechnicianId && u.role==="TECHNICIAN") &&
+                <option value={plan.defaultTechnicianId}>Current technician (unavailable — choose another)</option>}
+              {team.data?.users.filter(u=>u.role==="TECHNICIAN").map(user=><option key={user.id} value={user.id}>{user.fullName || user.username}</option>)}
+            </select>
+            <p className="mt-2 text-xs text-slate-500">New automatic jobs are assigned to this active technician. If unavailable, they go to the unassigned queue. Existing work orders keep their assignments.</p>
           </div>
           <div>
             <label className="label" htmlFor="planManager">

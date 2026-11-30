@@ -35,11 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function logout() {
     await api("/logout", {});
     clearSessionDrafts();
-    setSession((previous) => ({
-      user: null,
-      cardNumberTestMode: previous?.cardNumberTestMode,
-      cardNumberLoginEnabled: previous?.cardNumberLoginEnabled,
-    }));
+    setSession({ user: null });
   }
   useEffect(() => {
     void refresh();

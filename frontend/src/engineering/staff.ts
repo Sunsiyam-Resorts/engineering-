@@ -7,12 +7,12 @@ export type Staff = {
   jobTitle: string;
   department: string;
   email: string;
+  phoneNumber: string | null;
   role: Role;
   active: boolean;
   createdAt: string;
   updatedAt: string;
   _count?: {
-    credentials: number;
     assignedWorkOrders: number;
     toolHoldings: number;
     managedWorkOrders?: number;
@@ -29,14 +29,6 @@ export type StaffList = {
 export type StaffDetail = Staff & {
   timeZone: string;
   activeSessions: number;
-  credentials: {
-    id: string;
-    label: string;
-    kind: string;
-    createdAt: string;
-    lastUsedAt: string | null;
-    revokedAt: string | null;
-  }[];
   assignedWorkOrders: {
     id: string;
     number: number;

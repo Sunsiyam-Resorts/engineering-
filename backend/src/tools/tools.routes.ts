@@ -4,6 +4,8 @@ import type { AuthService } from "../auth/auth.service.js";
 import { requireAdmin } from "../middleware/security.js";
 import { ToolsService } from "./tools.service.js";
 import {
+  categoryBody,
+  categoryUpdate,
   toolBody,
   toolUpdate,
   issueBody,
@@ -16,6 +18,9 @@ export function toolsRoutes(auth: AuthService) {
     service = new ToolsService(auth);
   const id = z.uuid();
   const ip = (req: { ip?: string }) => req.ip ?? "unknown";
+  router.get("/categories", async (_req,res) => res.json(await service.categories()));
+  router.post("/categories",requireAdmin,async(req,res) => res.status(201).json(await service.createCategory(req.authSession!,categoryBody.parse(req.body),ip(req))));
+  router.patch("/categories/:id",requireAdmin,async(req,res) => res.json(await service.updateCategory(req.authSession!,id.parse(req.params.id),categoryUpdate.parse(req.body),ip(req))));
   router.get("/", async (req, res) =>
     res.json(await service.list(toolsQuery.parse(req.query), req.authSession!)),
   );

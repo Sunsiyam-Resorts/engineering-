@@ -4,7 +4,7 @@ import {
   timestampLabel,
   type Person,
 } from "../../engineering/api";
-import type { Tool, ServiceStatus } from "../../engineering/tools";
+import type { Tool, ServiceStatus, ToolCategories } from "../../engineering/tools";
 import { useData } from "../../engineering/useData";
 import { useCeremony } from "../../hooks/useCeremony";
 import { Dialog, LoadState } from "./UI";
@@ -44,9 +44,9 @@ export function ToolForm({
   onSaved: () => void;
 }) {
   const action = useCeremony();
-  const [tag, setTag] = useState(tool?.assetTag ?? "");
+  const categories = useData<ToolCategories>("/tools/categories");
   const [name, setName] = useState(tool?.name ?? "");
-  const [category, setCategory] = useState(tool?.category ?? "");
+  const [categoryId, setCategoryId] = useState(tool?.categoryId ?? "");
   const [serial, setSerial] = useState(tool?.serialNumber ?? "");
   const [description, setDescription] = useState(tool?.description ?? "");
   const [service, setService] = useState<ServiceStatus>(
@@ -60,11 +60,10 @@ export function ToolForm({
         tool ? "PATCH" : "POST",
         {
           name,
-          category,
           serialNumber: serial,
           description,
           serviceStatus: service,
-          ...(tool ? { expectedUpdatedAt: tool.updatedAt } : { assetTag: tag }),
+          ...(tool ? { expectedUpdatedAt: tool.updatedAt } : { categoryId }),
         },
       );
       onSaved();
@@ -86,15 +85,11 @@ export function ToolForm({
               <input
                 id="toolTag"
                 className="input font-mono"
-                required
-                readOnly={!!tool}
-                maxLength={40}
-                value={tag}
-                placeholder="e.g. ENG-T001"
-                onChange={(event) => setTag(event.target.value.toUpperCase())}
+                readOnly
+                value={tool?.assetTag ?? ((categories.data?.categories.find(c => c.id === categoryId)?.code ?? "CODE") + "-### (automatic)")}
               />
               <p className="mt-2 text-xs text-slate-500">
-                Use letters, numbers, . _ / or - for a permanent tool tag.
+                Assigned automatically when saved. Category code edits update the prefix while preserving the number and history.
               </p>
             </div>
             <div>
@@ -115,16 +110,17 @@ export function ToolForm({
           <div className="grid gap-5 sm:grid-cols-2">
             <div>
               <label className="label" htmlFor="toolCategory">
-                Category (optional)
+                Category
               </label>
-              <input
-                id="toolCategory"
-                className="input"
-                maxLength={80}
-                value={category}
-                placeholder="e.g. Power tools"
-                onChange={(event) => setCategory(event.target.value)}
-              />
+              <select id="toolCategory" className="input" required value={categoryId}
+                disabled={!!tool || categories.loading || !!categories.error}
+                onChange={event => setCategoryId(event.target.value)}>
+                <option value="">Choose a category</option>
+                {categories.data?.categories.filter(c => c.active || c.id === tool?.categoryId).map(c =>
+                  <option key={c.id} value={c.id}>{c.name} ({c.code}){!c.active ? " — inactive" : ""}</option>)}
+              </select>
+              <LoadState {...categories} retry={categories.reload} />
+              <p className="mt-2 text-xs text-slate-500">Global administrators manage the preset categories.</p>
             </div>
             <div>
               <label className="label" htmlFor="toolSerial">
@@ -178,7 +174,7 @@ export function ToolForm({
         </fieldset>
         <Status {...action} />
         <FormActions
-          busy={action.busy}
+          busy={action.busy || categories.loading || !!categories.error}
           onClose={onClose}
           label={tool ? "Save changes" : "Register tool"}
         />

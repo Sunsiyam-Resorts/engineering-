@@ -1,3 +1,4 @@
+import { startSchedulerRuntime } from "./scheduler/scheduler-runtime.js";
 import { initializeIntegrationKey } from "./security/integration-secrets.js";
 import { startNotificationRuntime } from "./notifications/notification-runtime.js";
 import { readConfig } from "./config.js";
@@ -22,12 +23,14 @@ const notifications =
   (config.RUN_NOTIFICATION_WORKER ?? config.NODE_ENV === "development")
     ? startNotificationRuntime(auth)
     : null;
+const scheduler = (config.RUN_SCHEDULER ?? true) ? startSchedulerRuntime(auth) : null;
 const server = createApp(auth).listen(config.PORT, "0.0.0.0", () =>
   console.log(`Authentication API listening on ${config.PORT}`),
 );
 async function shutdown() {
   server.close(async () => {
     await notifications?.stop();
+    await scheduler?.stop();
     await redis.client.quit();
     await db.$disconnect();
     process.exit(0);

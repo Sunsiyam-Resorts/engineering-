@@ -1,0 +1,60 @@
+import {ReadingReminderForm} from "../../components/engineering/ReadingReminderForm";
+import {useState,type FormEvent} from "react";
+import {Link,useSearchParams} from "react-router-dom";
+import {useAuth} from "../../hooks/useAuth";
+import {canCoordinate} from "../../authorization";
+import {useData} from "../../engineering/useData";
+import {timestampLabel} from "../../engineering/api";
+import {type MeterList,type ReadingList,type UtilityReading,type UtilityMeter,unitLabel,formatReading,readingInstant,localDateTime} from "../../engineering/utilities";
+import {LoadState} from "../../components/engineering/UI";
+import {UtilityMeterForm,UtilityReadingForm,UtilityReadingHistory} from "../../components/engineering/UtilityForms";
+export default function Utilities(){
+  const {session}=useAuth(),coordinator=canCoordinate(session?.user?.role);
+  const [params,setParams]=useSearchParams();
+  const [search,setSearch]=useState(params.get("search") ?? ""),[register,setRegister]=useState(false);
+  const meterId=params.get("meter");
+  const query=new URLSearchParams(params);query.delete("meter");
+  const source=useData<MeterList>("/utilities/meters?"+query.toString());
+  function update(key:string,value:string){const next=new URLSearchParams(params);if(value)next.set(key,value);else next.delete(key);if(key!=="page")next.delete("page");setParams(next);}
+  function submit(event:FormEvent){event.preventDefault();update("search",search);}
+  if(meterId) return <MeterReadings key={meterId} meterId={meterId} onBack={()=>update("meter","")}/>;
+  return <>
+    <div className="page-heading"><div><h1>Generator & water readings</h1><p>Record hourly generator load and cumulative water-meter readings.</p></div>{coordinator && <button className="primary-button" onClick={()=>setRegister(true)}>Register meter / generator</button>}</div>
+    <div className="mb-5 flex flex-wrap gap-3">{[["","All meters"],["GENERATOR","Generator kW"],["WATER","Water meters"]].map(([value,label])=><button key={value} className="secondary-button" aria-pressed={(params.get("kind") ?? "")===value} onClick={()=>update("kind",value!)}>{label}</button>)}<Link className="secondary-button" to="/assets">Asset register</Link>{params.get("assetId") && <button className="secondary-button" onClick={()=>update("assetId","")}>Clear asset filter</button>}</div>
+    <form className="mb-5 flex gap-3" onSubmit={submit}><label className="sr-only" htmlFor="meterSearch">Search meters</label><input id="meterSearch" className="input max-w-md" maxLength={160} value={search} placeholder="Search code or name" onChange={e=>setSearch(e.target.value)}/><button className="secondary-button">Search</button><select className="input max-w-44" aria-label="Meter status" value={params.get("active") ?? ""} onChange={e=>update("active",e.target.value)}><option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option></select></form>
+    <LoadState {...source} retry={source.reload}/>
+    <div className="grid gap-4 lg:grid-cols-2">{source.data?.meters.map(meter=><Link className="panel p-5 hover:border-teal-400" key={meter.id} to={"/utilities?"+new URLSearchParams({...Object.fromEntries(params),meter:meter.id})}><p className="font-mono text-sm text-teal-700">{meter.code} · {meter.kind==="GENERATOR" ? "Generator kW":"Water meter"}{!meter.active && " · Inactive"}</p><h2 className="mt-2 text-lg font-semibold">{meter.name}</h2><p className="mt-1 text-sm text-slate-500">{meter.asset.assetTag} · {meter.asset.name}</p><p className="mt-4 text-2xl font-semibold">{formatReading(meter.readings?.[0]?.value)} <span className="text-base font-normal">{unitLabel(meter.unit)}</span></p><p className="mt-1 text-xs text-slate-500">{meter.readings?.[0] ? "Latest: "+timestampLabel(meter.readings[0].observedAt,source.data!.timeZone):"No readings yet"} · {meter._count?.readings ?? 0} entries</p></Link>)}</div>
+    {source.data && !source.data.total && <div className="panel p-8"><h2 className="font-semibold">No meters registered</h2><p className="mt-2 text-sm text-slate-500">A supervisor, manager or global administrator can register a generator or water meter against an asset.</p></div>}
+    {source.data && <div className="mt-5 flex items-center justify-between text-sm"><span>{source.data.total} meters · Page {source.data.page}</span><div className="flex gap-3"><button className="secondary-button" disabled={source.data.page<=1} onClick={()=>update("page",String(source.data!.page-1))}>Previous</button><button className="secondary-button" disabled={source.data.page*20>=source.data.total} onClick={()=>update("page",String(source.data!.page+1))}>Next</button></div></div>}
+    {register && <UtilityMeterForm assetId={params.get("assetId") ?? ""} onClose={()=>setRegister(false)} onSaved={()=>{setRegister(false);source.reload();}}/>}
+  </>;
+}
+function MeterReadings({meterId,onBack}:{meterId:string;onBack:()=>void}){
+  const {session}=useAuth(),coordinator=canCoordinate(session?.user?.role);
+  const [page,setPage]=useState(1),[from,setFrom]=useState(""),[to,setTo]=useState(""),[range,setRange]=useState(""),[filterError,setFilterError]=useState("");
+  const source=useData<ReadingList>(`/utilities/meters/${meterId}/readings?page=${page}${range}`);
+  const [entry,setEntry]=useState<UtilityReading|"new"|null>(null),[edit,setEdit]=useState(false),[reminders,setReminders]=useState(false),[history,setHistory]=useState<UtilityReading|null>(null);
+  const data=source.data,meter=data?.meter;
+  function filter(event:FormEvent){event.preventDefault();if(!data)return;try{
+    const query=new URLSearchParams();if(from)query.set("from",readingInstant(from+"T00:00",data.timeZone));
+    if(to){const next=new Date(to+"T00:00:00Z");next.setUTCDate(next.getUTCDate()+1);query.set("to",readingInstant(next.toISOString().slice(0,10)+"T00:00",data.timeZone));}
+    if(from && to && from>to)throw new Error("The end date must be on or after the start date.");
+    setRange(query.size ? "&"+query.toString():"");setPage(1);setFilterError("");
+  }catch(error){setFilterError(error instanceof Error ? error.message:"Invalid dates");}}
+  return <>
+    <button className="mb-5 text-sm font-medium text-teal-800" onClick={onBack}>Back to meters</button><LoadState {...source} retry={source.reload}/>
+    {data && meter && !source.error && <>
+      <div className="page-heading"><div><p className="eyebrow">{meter.code}</p><h1>{meter.name}</h1><p>{meter.kind==="GENERATOR" ? "Hourly generator load":"Cumulative water-meter readings"} · {unitLabel(meter.unit)} · {meter.active ? "Active":"Inactive"}</p><Link className="mt-2 inline-block text-sm text-teal-800 underline" to={`/assets/${meter.asset.id}`}>{meter.asset.assetTag} · {meter.asset.name}</Link></div><div className="flex flex-wrap gap-3">{meter.active && meter.asset.active && <button className="primary-button" onClick={()=>setEntry("new")}>Add reading</button>}{coordinator && <><button className="secondary-button" onClick={()=>setEdit(true)}>Edit meter</button><button className="secondary-button" onClick={()=>setReminders(true)}>Configure reminders</button></>}</div></div>
+      <p className="mb-5 text-sm text-slate-600">{meter.kind==="GENERATOR" ? "Log one kW reading per hour. These are load snapshots; they are not summed or presented as kWh energy production." : "Log the cumulative meter display. The increase column compares each entry with its previous reading, including entries outside this page or date range."}</p>
+      <div className="panel mb-5 p-5"><h2 className="font-semibold">Missing-reading reminders {meter.reminderEnabled ? "enabled":"off"}</h2>{meter.reminderEnabled && <p className="mt-2 text-sm">Responsible: {meter.responsibleTechnician?.fullName || meter.responsibleTechnician?.username || "Unavailable technician"} · Reading every {meter.readingEveryHours} hour(s) · Repeat every {meter.reminderEveryMinutes} minutes · First check: {timestampLabel(meter.reminderFirstDueAt!,data.timeZone)}{(!meter.active || !meter.asset.active) && " · Paused while inactive"}</p>}</div>
+      <form onSubmit={filter} className="mb-5 flex flex-wrap items-end gap-3"><label className="block text-sm">From date<input type="date" className="input mt-1" value={from} onChange={e=>setFrom(e.target.value)}/></label><label className="block text-sm">Through date<input type="date" className="input mt-1" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="secondary-button">Filter history</button><button type="button" className="secondary-button" onClick={()=>{const today=localDateTime(new Date(),data.timeZone).slice(0,10);setFrom(today);setTo(today);}}>Set dates to today</button></form>{filterError && <p role="alert" className="mb-4 text-sm text-red-700">{filterError}</p>}
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">{[["Entries in range",String(data.total)],["Latest in range",formatReading(data.summary.lastValue)+" "+unitLabel(meter.unit)],meter.kind==="GENERATOR" ? ["Average recorded load",formatReading(data.summary.average)+" kW"]:["Meter increase across range",formatReading(data.summary.increase)+" "+unitLabel(meter.unit)],meter.kind==="GENERATOR" ? ["Maximum recorded load",formatReading(data.summary.max)+" kW"]:["First reading in range",formatReading(data.summary.firstValue)+" "+unitLabel(meter.unit)]].map(([label,value])=><div key={label} className="stat-card"><p className="text-sm text-slate-500">{label}</p><p className="mt-3 text-xl font-semibold">{value}</p></div>)}</div>
+      <section className="panel overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-slate-200 bg-slate-50"><tr><th className="p-4">Reading time ({data.timeZone})</th><th className="p-4">Reading ({unitLabel(meter.unit)})</th>{meter.kind==="WATER" && <th className="p-4">Increase ({unitLabel(meter.unit)})</th>}<th className="p-4">Recorded by / notes</th><th className="p-4">Actions</th></tr></thead><tbody>{data.readings.map(reading=><tr key={reading.id} className="border-b border-slate-100"><td className="p-4 whitespace-nowrap">{timestampLabel(reading.observedAt,data.timeZone)}</td><td className="p-4 font-semibold">{formatReading(reading.value)}</td>{meter.kind==="WATER" && <td className="p-4">{formatReading(reading.increase)}{reading.previousObservedAt && <span className="mt-1 block text-xs text-slate-500">Since {timestampLabel(reading.previousObservedAt,data.timeZone)}</span>}</td>}<td className="p-4">{reading.recordedBy.fullName || reading.recordedBy.username}<p className="mt-1 whitespace-pre-wrap text-slate-500">{reading.note}</p></td><td className="p-4"><div className="flex flex-wrap gap-2">{coordinator && <button className="secondary-button" onClick={()=>setEntry(reading)}>Correct</button>}{reading._count.changes>0 && <button className="secondary-button" onClick={()=>setHistory(reading)}>History ({reading._count.changes})</button>}</div></td></tr>)}</tbody></table>{!data.total && <p className="p-6 text-sm text-slate-500">No readings in this range. Add the first reading or adjust the dates.</p>}</section>
+      <div className="mt-5 flex items-center justify-between"><p className="text-sm">Page {data.page}</p><div className="flex gap-3"><button className="secondary-button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="secondary-button" disabled={page*20>=data.total} onClick={()=>setPage(p=>p+1)}>Next</button></div></div>
+      {entry && <UtilityReadingForm meter={meter} timeZone={data.timeZone} reading={entry==="new" ? undefined:entry} onClose={()=>setEntry(null)} onSaved={()=>{setEntry(null);source.reload();}}/>}
+      {edit && <UtilityMeterForm meter={meter} onClose={()=>setEdit(false)} onSaved={()=>{setEdit(false);source.reload();}}/>}
+      {reminders && <ReadingReminderForm meter={meter} timeZone={data.timeZone} onClose={()=>setReminders(false)} onSaved={()=>{setReminders(false);source.reload();}}/>}
+      {history && <UtilityReadingHistory reading={history} meterId={meter.id} onClose={()=>setHistory(null)}/>}
+    </>}
+  </>;
+}

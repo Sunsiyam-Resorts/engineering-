@@ -24,6 +24,7 @@ export const checklist = z
   .max(50);
 export const planBody = z
   .object({
+    defaultTechnicianId: z.uuid().nullable().optional(),
     title,
     asset: title,
     assetId: z.uuid().nullable().optional(),

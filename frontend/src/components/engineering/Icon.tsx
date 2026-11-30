@@ -11,7 +11,6 @@ const paths: Record<string, string> = {
   close: "M6 6l12 12 M6 18L18 6",
   calendar: "M4 5h16v16H4z M8 2v6 M16 2v6 M4 10h16 M8 14h2 M14 14h2",
   alert: "M12 3L2 21h20z M12 9v5 M12 17v1",
-  card: "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M2 9h20 M6 14h3 M6 17h6 M17 13v4",
   logout: "M9 4H4v16h5 M10 12h12 M17 7l5 5-5 5",
   menu: "M3 6h18 M3 12h18 M3 18h18",
   chevron: "M9 5l7 7-7 7",

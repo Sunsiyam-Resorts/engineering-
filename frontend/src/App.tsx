@@ -2,6 +2,8 @@ import { lazy, Suspense } from "react";
 const NotificationAdministration = lazy(
   () => import("./pages/engineering/NotificationAdministration"),
 );
+const Utilities=lazy(()=>import("./pages/engineering/Utilities"));
+import ToolCategories from "./pages/engineering/ToolCategories";
 import Staff from "./pages/engineering/Staff";
 import StaffDetail from "./pages/engineering/StaffDetail";
 import Attention from "./pages/engineering/Attention";
@@ -16,8 +18,6 @@ import {
 import { AuthProvider, useAuth } from "./hooks/useAuth";
 import { Shell } from "./components/Shell";
 import Login from "./pages/Login";
-import Credentials from "./pages/Credentials";
-import Setup from "./pages/Setup";
 import Dashboard from "./pages/engineering/Dashboard";
 import WorkOrders from "./pages/engineering/WorkOrders";
 import WorkOrderDetail from "./pages/engineering/WorkOrderDetail";
@@ -43,7 +43,6 @@ function Protected({ children }: { children: React.ReactNode }) {
         replace
       />
     );
-  if (session.bootstrap) return <Navigate to="/credentials" replace />;
   return children;
 }
 function Content() {
@@ -52,12 +51,12 @@ function Content() {
   const requested = new URLSearchParams(location.search).get("returnTo");
   const returnTo =
     requested &&
-    /^\/(?:assets|work-orders|staff)(?:\/[a-f0-9-]{36})?(?:[?#].*)?$/i.test(
+    /^\/(?:assets|work-orders|staff|utilities)(?:\/[a-f0-9-]{36})?(?:[?#].*)?$/i.test(
       requested,
     )
       ? requested
       : requested &&
-          /^\/administration(?:\/(?:notifications|telegram|whatsapp))?(?:[?#].*)?$/.test(
+          /^\/administration(?:\/(?:notifications|telegram|whatsapp|tool-categories))?(?:[?#].*)?$/.test(
             requested,
           )
         ? requested
@@ -80,6 +79,8 @@ function Content() {
         </div>
       ) : (
         <Routes>
+          <Route path="/utilities" element={<Protected><Suspense fallback={<p role="status">Loading utility readings…</p>}><Utilities /></Suspense></Protected>} />
+          <Route path="/administration/tool-categories" element={<Protected><ToolCategories /></Protected>} />
           <Route
             path="/administration"
             element={
@@ -125,7 +126,7 @@ function Content() {
           <Route
             path="/"
             element={
-              session?.user && !session.bootstrap ? (
+              session?.user ? (
                 <Navigate
                   to={
                     returnTo ??
@@ -144,9 +145,7 @@ function Content() {
               session?.user ? (
                 <Navigate
                   to={
-                    session.bootstrap
-                      ? "/credentials"
-                      : (returnTo ??
+                    (returnTo ??
                         (session.user?.role === "ADMIN"
                           ? "/dashboard"
                           : "/my-work"))
@@ -174,8 +173,6 @@ function Content() {
               </Protected>
             }
           />
-          <Route path="/credentials" element={<Credentials />} />
-          <Route path="/setup" element={<Setup />} />
           <Route
             path="/attention"
             element={

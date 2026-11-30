@@ -8,6 +8,7 @@ import {
   dateLabel,
   type WorkOrder,
   type Person,
+  type ReminderSettings,
 } from "../../engineering/api";
 import { blockedReasons } from "../../engineering/jobWorkflow";
 import { Dialog, LoadState } from "./UI";
@@ -22,6 +23,7 @@ export function BlockedWork({
   onEdit: () => void;
   editable: boolean;
 }) {
+  const reminder=useData<ReminderSettings>("/scheduler-settings");
   const overdue =
     !!order.blockedFollowUpAt &&
     !!order.today &&
@@ -44,6 +46,7 @@ export function BlockedWork({
         )}
       </div>
       <p className="mt-2 whitespace-pre-wrap text-sm">{order.waitingReason}</p>
+      <p className="mt-2 text-xs">Reminders go to the follow-up owner, technician and responsible management{reminder.data ? ` at ${reminder.data.blockedReminderTime}, every ${reminder.data.blockedReminderEveryDays} day(s) (${reminder.data.timeZone})` : " on the department schedule"}, from the follow-up date until work resumes or the date is moved forward.</p>
       <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
         <div>
           <dt className="text-amber-800">Follow-up owner</dt>

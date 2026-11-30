@@ -160,6 +160,7 @@ export function notificationRoutes(auth: AuthService) {
           whatsapp: {
             select: { status: true, attempts: true, lastErrorCode: true },
           },
+          meter:{select:{id:true,code:true,name:true}},
           workOrder: {
             select: { id: true, number: true, title: true, status: true },
           },

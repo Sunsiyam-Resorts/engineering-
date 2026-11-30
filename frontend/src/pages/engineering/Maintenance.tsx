@@ -1,3 +1,4 @@
+import { ReminderSchedule } from "../../components/engineering/ReminderSchedule";
 import { canCoordinate } from "../../authorization";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -17,7 +18,7 @@ import { PlanForm } from "../../components/engineering/PlanForm";
 import { Icon } from "../../components/engineering/Icon";
 import { Status } from "../../components/Status";
 export default function Maintenance() {
-  const source = useData<{ plans: Plan[]; today: string; timeZone: string }>(
+  const source = useData<{ plans: Plan[]; today: string; timeZone: string; scheduler: {heartbeatAt:string;lastSucceededAt:string|null;lastErrorCode:string|null}|null }>(
     "/maintenance-plans",
   );
   const { session } = useAuth();
@@ -91,6 +92,12 @@ export default function Maintenance() {
           />
         </div>
       </div>
+      <aside className="mb-5 rounded-xl border border-teal-100 bg-teal-50 p-4 text-sm text-teal-900">
+        Active plans automatically create a work order when due and use the plan’s default technician. Jobs without an available default technician go to the unassigned queue. Pausing a plan stops automatic creation.
+        {source.data && (!source.data.scheduler || Date.now()-new Date(source.data.scheduler.heartbeatAt).getTime()>180000 || source.data.scheduler.lastErrorCode) &&
+          <p role="status" className="mt-2 text-amber-900">The scheduler has not reported a recent successful cycle. Ask your administrator to check the scheduler worker.</p>}
+      </aside>
+      {admin && <ReminderSchedule />}
       <Status {...action} />
       <LoadState {...source} retry={source.reload} />
       {source.data &&
@@ -143,6 +150,7 @@ export default function Maintenance() {
                           {plan.intervalDays === 1 ? "" : "s"}
                         </dd>
                       </div>
+                      <div><dt className="text-xs text-slate-400">Default technician</dt><dd className="mt-1.5 font-medium">{plan.defaultTechnician?.fullName || plan.defaultTechnician?.username || "Unassigned"}</dd></div>
                       <div>
                         <dt className="text-xs text-slate-400">Next due</dt>
                         <dd

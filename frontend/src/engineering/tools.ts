@@ -21,6 +21,7 @@ export type Tool = {
   assetTag: string;
   name: string;
   category: string;
+  categoryId: string;
   serialNumber: string;
   description: string;
   serviceStatus: ServiceStatus;
@@ -70,3 +71,9 @@ export const issueOverdue = (issue: ToolIssue, today: string) =>
   !issue.returnedAt &&
   !!issue.expectedReturnAt &&
   issue.expectedReturnAt.slice(0, 10) < today;
+
+export type ToolCategory = {
+  id:string; name:string; code:string; active:boolean; updatedAt:string;
+  _count:{tools:number};
+};
+export type ToolCategories = {categories:ToolCategory[]};

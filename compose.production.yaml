@@ -7,15 +7,12 @@ x-backend: &backend
   environment:
     NODE_ENV: production
     APP_ORIGIN: ${APP_ORIGIN:?Set the public HTTPS origin}
-    RP_ID: ${RP_ID:?Set the public hostname}
-    RP_NAME: ${RP_NAME:-Engineering Workspace}
+    MSGOWL_ACCESS_KEY: ${MSGOWL_ACCESS_KEY:?Set the MSGOwl REST access key}
+    MSGOWL_SENDER_ID: ${MSGOWL_SENDER_ID:?Set the approved MSGOwl sender ID}
     DATABASE_URL: ${DATABASE_URL:?Set the private PostgreSQL URL}
     REDIS_URL: redis://redis:6379/0
-    CARD_NUMBER_KEY: ${CARD_NUMBER_KEY:?Retain the original card HMAC key}
     INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:?Retain the original integration key}
     OPERATIONS_TIME_ZONE: ${OPERATIONS_TIME_ZONE:-Indian/Maldives}
-    SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-28800}
-    CHALLENGE_TTL_SECONDS: ${CHALLENGE_TTL_SECONDS:-120}
     TELEGRAM_ENABLED: "false"
     WHATSAPP_ENABLED: ${WHATSAPP_ENABLED:-false}
     WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-twilio}
@@ -29,11 +26,11 @@ x-backend: &backend
     TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-}
     TWILIO_CONTENT_SID: ${TWILIO_CONTENT_SID:-}
     PORT: "3000"
-    ENABLE_CARD_NUMBER_LOGIN: "true"
-    ENABLE_CARD_NUMBER_TEST_MODE: "false"
     # Web container is the sole API peer; it replaces all forwarded headers.
     TRUST_PROXY_HOPS: "1"
     RUN_NOTIFICATION_WORKER: "false"
+    RUN_SCHEDULER: "false"
+    BLOCKED_REMINDER_HOUR: ${BLOCKED_REMINDER_HOUR:-9}
   networks: [data, edge, outbound]
   init: true
   read_only: true
@@ -97,6 +94,12 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+  scheduler:
+    <<: *backend
+    command: [node, dist/scripts/scheduler-worker.js]
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}
   worker:
     <<: *backend
     profiles: [notifications]

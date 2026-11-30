@@ -188,7 +188,7 @@ export default function AssetDetail() {
     ["work", "Work orders"],
     ["plans", "Maintenance"],
     ["defects", "Defects"],
-    ["readings", "Readings"],
+    ["readings", "Inspection readings"],
     ["condition", "Condition history"],
     ["activity", "Activity"],
   ];
@@ -221,6 +221,7 @@ export default function AssetDetail() {
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
+              <Link className="secondary-button" to={`/utilities?assetId=${asset.id}`}>Generator / water readings</Link>
               {asset.active && (
                 <button
                   className="primary-button"

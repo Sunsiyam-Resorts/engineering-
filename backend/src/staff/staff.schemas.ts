@@ -1,12 +1,8 @@
 import { z } from "zod";
+import { phoneNumber } from "../auth/phone.js";
 const profile = {
+  phoneNumber: z.union([phoneNumber, z.literal("").transform(() => null), z.null()]),
   fullName: z.string().trim().min(1).max(160),
-  staffNumber: z
-    .string()
-    .trim()
-    .max(40)
-    .regex(/^[A-Za-z0-9._/-]*$/)
-    .transform((value) => value.toUpperCase() || null),
   jobTitle: z.string().trim().max(100),
   department: z.string().trim().min(1).max(100),
   email: z.union([z.email().max(254), z.literal("")]),
@@ -17,8 +13,8 @@ export const staffCreate = z
       .string()
       .trim()
       .regex(/^[a-zA-Z0-9._@-]{1,80}$/),
+    phoneNumber: phoneNumber,
     fullName: profile.fullName,
-    staffNumber: profile.staffNumber.default(null),
     jobTitle: profile.jobTitle.default(""),
     department: profile.department.default("Engineering"),
     email: profile.email.default(""),

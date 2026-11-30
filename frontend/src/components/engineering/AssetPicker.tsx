@@ -6,7 +6,9 @@ export function AssetPicker({
   value,
   label,
   onChange,
+  required = false,
 }: {
+  required?: boolean;
   id: string;
   value: string;
   label: string;
@@ -32,6 +34,7 @@ export function AssetPicker({
       />
       <select
         id={id}
+        required={required}
         className="input"
         value={value}
         onChange={(e) => {
@@ -44,7 +47,7 @@ export function AssetPicker({
           );
         }}
       >
-        <option value="">Unlinked equipment / location</option>
+        <option value="">{required ? "Choose a registered asset" : "Unlinked equipment / location"}</option>
         {value && !source.data?.assets.some((a) => a.id === value) && (
           <option value={value}>{label} (current selection)</option>
         )}
@@ -65,8 +68,7 @@ export function AssetPicker({
         </p>
       )}
       <p className="text-sm text-slate-500">
-        Search to find an asset. Existing equipment names can stay unlinked
-        until the register is ready.
+        {required ? "Select an active registered asset." : "Search to find an asset. Existing equipment names can stay unlinked until the register is ready."}
       </p>
     </div>
   );
