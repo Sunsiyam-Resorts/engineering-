@@ -170,6 +170,20 @@ describe("MSGOwl REST sender", () => {
     expect(JSON.parse(options.body)).toMatchObject({ recipients: "9607000001", sender_id: "Engineering" });
     expect(JSON.parse(options.body).body).toContain("0123");
   });
+  it.each([
+    [401,"Unauthorized","AUTHORIZATION_REJECTED"],
+    [422,"Invalid sender_id","SENDER_REJECTED"],
+    [422,"Insufficient balance","INSUFFICIENT_BALANCE"],
+    [429,"Too many requests","PROVIDER_RATE_LIMITED"],
+    [500,"Internal error","REQUEST_REJECTED"],
+  ] as const)("logs only a safe category for provider HTTP %i",async(status,message,category)=>{
+    const warning=vi.spyOn(console,"warn").mockImplementation(()=>{});
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({message,details:"test-key +9607000001 0123"}),{status})));
+    await expect(new MsgOwlSender({...config,MSGOWL_ACCESS_KEY:"test-key",MSGOWL_SENDER_ID:"Engineering"}).send("+9607000001","0123")).rejects.toMatchObject({code:"sms_unavailable"});
+    expect(warning).toHaveBeenCalledExactlyOnceWith("MSGOwl delivery failed",{category,status});
+    expect(JSON.stringify(warning.mock.calls)).not.toMatch(/test-key|9607000001|0123/);
+    warning.mockRestore();
+  });
   it("fails closed on missing credentials, rejection, network failure or malformed response", async () => {
     await expect(new MsgOwlSender(config).send("+9607000001", "1234")).rejects.toMatchObject({ code: "sms_unavailable" });
     for (const response of [new Response("denied", { status: 401 }), new Response("{}", { status: 200 })]) {
