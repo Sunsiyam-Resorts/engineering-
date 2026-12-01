@@ -121,7 +121,7 @@ export class ToolsService {
         ...(query.search
           ? [
               {
-                OR: ["name", "assetTag", "category", "serialNumber"].map(
+                OR: ["name", "assetTag", "category", "modelNumber", "serialNumber"].map(
                   (key) => ({
                     [key]: { contains: query.search, mode: "insensitive" },
                   }),

@@ -295,6 +295,7 @@ model Tool {
   category String
   categoryId String @db.Uuid
   categoryRecord ToolCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  modelNumber String @default("")
   serialNumber String @default("")
   description String @default("")
   serviceStatus ToolServiceStatus @default(ACTIVE)

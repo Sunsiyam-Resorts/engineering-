@@ -185,7 +185,7 @@ export default function Tools() {
                 type="search"
                 className="input pl-9 pr-20"
                 maxLength={160}
-                placeholder="Search name, tag, category or serial"
+                placeholder="Search name, tag, category, model or serial"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -291,6 +291,7 @@ export default function Tools() {
                             <span className="font-medium text-slate-800 group-hover:text-teal-700">
                               {tool.name}
                             </span>
+                            {tool.modelNumber && <span className="mt-1 block text-xs text-slate-500">Model: {tool.modelNumber}</span>}
                             {tool.category && (
                               <span className="mt-1 block text-sm text-slate-500">
                                 {tool.category}

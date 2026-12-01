@@ -173,6 +173,21 @@ describe("Tool register, staff custody and recorded returns", () => {
     const next = await post("/tools", toolBody()).expect(201);
     expect(next.body.assetTag).toBe("PWT-002");
   });
+  it("supports optional model numbers, editing, clearing and search", async () => {
+    const withoutModel = await createTool();
+    expect(withoutModel.modelNumber).toBe("");
+    const tool = await createTool({ modelNumber: "  DHP486Z  " });
+    expect(tool.modelNumber).toBe("DHP486Z");
+    expect((await get(`/tools/${tool.id}`)).body.tool.modelNumber).toBe("DHP486Z");
+    expect((await get("/tools?search=dhp486z")).body.tools.map((t:{id:string}) => t.id)).toEqual([tool.id]);
+    const edited = (await patch(`/tools/${tool.id}`, { modelNumber: "DHP487", expectedUpdatedAt:tool.updatedAt }).expect(200)).body;
+    expect(edited.modelNumber).toBe("DHP487");
+    const preserved = (await patch(`/tools/${tool.id}`, { name:"Updated drill", expectedUpdatedAt:edited.updatedAt }).expect(200)).body;
+    expect(preserved.modelNumber).toBe("DHP487");
+    await patch(`/tools/${tool.id}`, { modelNumber:"X".repeat(121), expectedUpdatedAt:preserved.updatedAt }).expect(400);
+    const cleared = (await patch(`/tools/${tool.id}`, { modelNumber:"", expectedUpdatedAt:preserved.updatedAt }).expect(200)).body;
+    expect(cleared.modelNumber).toBe("");
+  });
   it("allows staff to read but reserves register/edit/issue/receive for administrators", async () => {
     await post("/tools", toolBody(), techCookie).expect(403);
     const tool = await createTool();

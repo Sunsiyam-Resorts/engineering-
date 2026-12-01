@@ -1,0 +1,1 @@
+ALTER TABLE "Tool" ADD COLUMN "modelNumber" TEXT NOT NULL DEFAULT '';

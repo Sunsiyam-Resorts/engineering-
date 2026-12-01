@@ -47,6 +47,7 @@ export function ToolForm({
   const categories = useData<ToolCategories>("/tools/categories");
   const [name, setName] = useState(tool?.name ?? "");
   const [categoryId, setCategoryId] = useState(tool?.categoryId ?? "");
+  const [modelNumber, setModelNumber] = useState(tool?.modelNumber ?? "");
   const [serial, setSerial] = useState(tool?.serialNumber ?? "");
   const [description, setDescription] = useState(tool?.description ?? "");
   const [service, setService] = useState<ServiceStatus>(
@@ -60,6 +61,7 @@ export function ToolForm({
         tool ? "PATCH" : "POST",
         {
           name,
+          modelNumber,
           serialNumber: serial,
           description,
           serviceStatus: service,
@@ -134,6 +136,13 @@ export function ToolForm({
                 onChange={(event) => setSerial(event.target.value)}
               />
             </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="toolModelNumber">
+              Model number (optional)
+            </label>
+            <input id="toolModelNumber" className="input" maxLength={120}
+              value={modelNumber} onChange={event => setModelNumber(event.target.value)} />
           </div>
           <div>
             <label className="label" htmlFor="toolDescription">

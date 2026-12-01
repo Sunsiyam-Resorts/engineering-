@@ -5,6 +5,7 @@ export const toolBody = z
   .object({
     name,
     categoryId: z.uuid(),
+    modelNumber: z.string().trim().max(120).default(""),
     serialNumber: z.string().trim().max(120).default(""),
     description: z.string().trim().max(2000).default(""),
     serviceStatus: serviceStatus.default("ACTIVE"),
@@ -13,6 +14,7 @@ export const toolBody = z
 export const toolUpdate = z
   .object({
     name: name.optional(),
+    modelNumber: z.string().trim().max(120).optional(),
     serialNumber: z.string().trim().max(120).optional(),
     description: z.string().trim().max(2000).optional(),
     serviceStatus: serviceStatus.optional(),

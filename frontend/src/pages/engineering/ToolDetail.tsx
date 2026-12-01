@@ -173,6 +173,10 @@ export default function ToolDetail() {
                     value: tool.category || "Not specified",
                   },
                   {
+                    label: "Model number",
+                    value: tool.modelNumber || "Not recorded",
+                  },
+                  {
                     label: "Serial number",
                     value: tool.serialNumber || "Not recorded",
                   },

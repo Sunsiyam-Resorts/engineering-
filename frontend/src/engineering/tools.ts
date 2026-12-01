@@ -22,6 +22,7 @@ export type Tool = {
   name: string;
   category: string;
   categoryId: string;
+  modelNumber: string;
   serialNumber: string;
   description: string;
   serviceStatus: ServiceStatus;
